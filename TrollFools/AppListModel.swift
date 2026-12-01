@@ -10,6 +10,58 @@ import Combine
 import OrderedCollections
 import SwiftUI
 
+// MARK: - Pinned Apps Store
+
+/// Persists the user's pinned (favourited) applications.
+/// Only bundle identifiers are stored, in pin order (first pinned first).
+final class PinnedAppsStore: ObservableObject {
+    static let shared = PinnedAppsStore()
+
+    private static let storageKey = "PinnedAppIdentifiers"
+
+    @Published private(set) var identifiers: [String]
+
+    private init() {
+        identifiers = Self.loadFromDisk()
+    }
+
+    private static func loadFromDisk() -> [String] {
+        guard let raw = UserDefaults.standard.string(forKey: storageKey), !raw.isEmpty else {
+            return []
+        }
+        return raw
+            .components(separatedBy: "\n")
+            .filter { !$0.isEmpty }
+    }
+
+    func isPinned(_ bid: String) -> Bool {
+        identifiers.contains(bid)
+    }
+
+    /// Toggles the pinned state and returns whether the app is pinned afterwards.
+    @discardableResult
+    func toggle(_ bid: String) -> Bool {
+        if let index = identifiers.firstIndex(of: bid) {
+            identifiers.remove(at: index)
+            persist()
+            return false
+        }
+        identifiers.append(bid)
+        persist()
+        return true
+    }
+
+    func remove(_ bid: String) {
+        guard let index = identifiers.firstIndex(of: bid) else { return }
+        identifiers.remove(at: index)
+        persist()
+    }
+
+    private func persist() {
+        UserDefaults.standard.set(identifiers.joined(separator: "\n"), forKey: Self.storageKey)
+    }
+}
+
 final class AppListModel: ObservableObject {
     enum Scope: Int, CaseIterable {
         case all
@@ -43,6 +95,9 @@ final class AppListModel: ObservableObject {
             }
         }
     }
+
+    /// Section key of the pinned group. It is excluded from the alphabetical index.
+    static let pinnedSectionKey = "★"
 
     static let isLegacyDevice: Bool = { UIScreen.main.fixedCoordinateSpace.bounds.height <= 736.0 }()
     static let hasTrollStore: Bool = { LSApplicationProxy(forIdentifier: "com.opa334.TrollStore") != nil }()
@@ -85,6 +140,16 @@ final class AppListModel: ObservableObject {
             self?.performFilter()
         }
         .store(in: &cancellables)
+
+        // Regroup whenever the pinned list changes. @Published fires during willSet,
+        // so hop to the next runloop tick to make sure the new value is readable.
+        PinnedAppsStore.shared.$identifiers
+            .dropFirst()
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.performFilter()
+            }
+            .store(in: &cancellables)
 
         applicationChanged
             .throttle(for: 0.5, scheduler: DispatchQueue.main, latest: true)
@@ -136,13 +201,13 @@ final class AppListModel: ObservableObject {
 
         switch activeScope {
         case .all:
-            activeScopeApps = Self.groupedAppList(filteredApplications)
+            activeScopeApps = groupedAppList(filteredApplications)
         case .user:
-            activeScopeApps = Self.groupedAppList(filteredApplications.filter { $0.isUser })
+            activeScopeApps = groupedAppList(filteredApplications.filter { $0.isUser })
         case .troll:
-            activeScopeApps = Self.groupedAppList(filteredApplications.filter { $0.isFromTroll })
+            activeScopeApps = groupedAppList(filteredApplications.filter { $0.isFromTroll })
         case .system:
-            activeScopeApps = Self.groupedAppList(filteredApplications.filter { $0.isFromApple })
+            activeScopeApps = groupedAppList(filteredApplications.filter { $0.isFromApple })
         }
     }
 
@@ -222,10 +287,31 @@ extension AppListModel {
     static let allowedCharacters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ#"
     private static let allowedCharacterSet = CharacterSet(charactersIn: allowedCharacters)
 
-    private static func groupedAppList(_ apps: [App]) -> OrderedDictionary<String, [App]> {
+    private func groupedAppList(_ apps: [App]) -> OrderedDictionary<String, [App]> {
         var groupedApps = OrderedDictionary<String, [App]>()
 
-        for app in apps {
+        // Hoist pinned apps into their own group, keeping the user-defined order,
+        // and keep them out of the alphabetical sections below.
+        let pinnedIdentifiers = PinnedAppsStore.shared.identifiers
+        var pinnedSet = Set<String>()
+
+        if !pinnedIdentifiers.isEmpty {
+            var pinnedOrder: [String: Int] = [:]
+            for (offset, bid) in pinnedIdentifiers.enumerated() where pinnedOrder[bid] == nil {
+                pinnedOrder[bid] = offset
+            }
+
+            let pinnedApps = apps
+                .filter { pinnedOrder[$0.bid] != nil }
+                .sorted { (pinnedOrder[$0.bid] ?? Int.max) < (pinnedOrder[$1.bid] ?? Int.max) }
+
+            if !pinnedApps.isEmpty {
+                groupedApps[Self.pinnedSectionKey] = pinnedApps
+                pinnedSet = Set(pinnedApps.map(\.bid))
+            }
+        }
+
+        for app in apps where !pinnedSet.contains(app.bid) {
             var key = app.name
                 .trimmingCharacters(in: .controlCharacters)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -235,7 +321,7 @@ extension AppListModel {
                 .prefix(1).uppercased() ?? "#"
 
             if let scalar = UnicodeScalar(key) {
-                if !allowedCharacterSet.contains(scalar) {
+                if !Self.allowedCharacterSet.contains(scalar) {
                     key = "#"
                 }
             } else {
@@ -250,10 +336,12 @@ extension AppListModel {
         }
 
         groupedApps.sort { app1, app2 in
+            if app1.key == Self.pinnedSectionKey { return app2.key != Self.pinnedSectionKey }
+            if app2.key == Self.pinnedSectionKey { return false }
             if let c1 = app1.key.first,
                let c2 = app2.key.first,
-               let idx1 = allowedCharacters.firstIndex(of: c1),
-               let idx2 = allowedCharacters.firstIndex(of: c2)
+               let idx1 = Self.allowedCharacters.firstIndex(of: c1),
+               let idx2 = Self.allowedCharacters.firstIndex(of: c2)
             {
                 return idx1 < idx2
             }

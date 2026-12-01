@@ -41,6 +41,11 @@ struct AppListView: View {
             !appList.isSelectorMode
     }
 
+    /// Section keys for the alphabetical scroller, excluding the pinned group.
+    var sectionIndexKeys: [String] {
+        appList.activeScopeApps.keys.filter { $0 != AppListModel.pinnedSectionKey }
+    }
+
     var appString: String {
         let appNameString = Bundle.main.infoDictionary?["CFBundleName"] as? String ?? "TrollFools"
         let appVersionString = String(
@@ -154,9 +159,9 @@ struct AppListView: View {
                 ZStack {
                     refreshableListView
 
-                    if verticalSizeClass == .regular && appList.activeScopeApps.keys.count > 1 {
+                    if verticalSizeClass == .regular && sectionIndexKeys.count > 1 {
                         IndexableScroller(
-                            indexes: appList.activeScopeApps.keys.elements,
+                            indexes: sectionIndexKeys,
                             currentIndex: $selectedIndex
                         )
                         .accessibilityHidden(true)
@@ -379,7 +384,10 @@ struct AppListView: View {
                 }
             }
         } header: {
-            if sectionKey == "_" {
+            if sectionKey == AppListModel.pinnedSectionKey {
+                paddedHeaderFooterText(NSLocalizedString("Pinned", comment: ""))
+                    .textCase(.none)
+            } else if sectionKey == "_" {
                 paddedHeaderFooterText(NSLocalizedString("No Applications", comment: ""))
                     .textCase(.none)
             } else {

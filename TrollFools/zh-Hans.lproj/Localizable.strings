@@ -315,3 +315,12 @@
 
 /* No comment provided by engineer. */
 "You’ve selected at least one Debian Package “%@”. We’re here to remind you that it will not work as it was in a jailbroken environment. Please make sure you know what you’re doing." = "你至少选择了一个 Debian 软件包 “%@”。请留意，它通常不会像在越狱环境当中那样工作，甚至完全不起作用。请确保你知道自己在做些什么。";
+
+/* No comment provided by engineer. */
+"Pinned" = "置顶";
+
+/* No comment provided by engineer. */
+"Pin to Top" = "置顶到最前";
+
+/* No comment provided by engineer. */
+"Unpin" = "取消置顶";

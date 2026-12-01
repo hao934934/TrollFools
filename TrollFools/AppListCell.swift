@@ -13,6 +13,8 @@ struct AppListCell: View {
 
     @StateObject var app: App
 
+    @ObservedObject private var pinnedStore = PinnedAppsStore.shared
+
     @available(iOS 15, *)
     var highlightedName: AttributedString {
         let name = app.name
@@ -63,6 +65,14 @@ struct AppListCell: View {
                             .font(.subheadline)
                             .foregroundColor(.orange)
                             .accessibilityLabel(app.isInjected ? NSLocalizedString("Patched", comment: "") : NSLocalizedString("Includes Disabled PlugIns", comment: ""))
+                            .transition(.opacity)
+                    }
+
+                    if pinnedStore.isPinned(app.bid) {
+                        Image(systemName: "pin.fill")
+                            .font(.caption2)
+                            .foregroundColor(.accentColor)
+                            .accessibilityLabel(NSLocalizedString("Pinned", comment: ""))
                             .transition(.opacity)
                     }
                 }
@@ -120,6 +130,18 @@ struct AppListCell: View {
 
     @ViewBuilder
     var cellContextMenu: some View {
+        if !app.isAdvertisement {
+            Button {
+                pinnedStore.toggle(app.bid)
+            } label: {
+                if pinnedStore.isPinned(app.bid) {
+                    Label(NSLocalizedString("Unpin", comment: ""), systemImage: "pin.slash")
+                } else {
+                    Label(NSLocalizedString("Pin to Top", comment: ""), systemImage: "pin")
+                }
+            }
+        }
+
         Button {
             launch()
         } label: {
