@@ -5,6 +5,7 @@
 //  Created by 82Flex on 2024/10/30.
 //
 
+import CocoaLumberjackSwift
 import notify
 import Combine
 import OrderedCollections
@@ -123,6 +124,23 @@ final class AppListModel: ObservableObject {
 
     @Published var isRebuildNeeded: Bool = false
 
+    // MARK: - Automatic Re-injection
+
+    /// UserDefaults key controlling whether persisted plug-ins are re-applied automatically.
+    static let autoReinjectDefaultsKey = "AutoReinjectPersistedPlugIns"
+
+    /// Whether persisted plug-ins are automatically re-injected when their host app is no longer patched.
+    var isAutoReinjectEnabled: Bool {
+        UserDefaults.standard.object(forKey: Self.autoReinjectDefaultsKey) as? Bool ?? true
+    }
+
+    @Published var isReinjecting: Bool = false
+    @Published var reinjectTotal: Int = 0
+    @Published var reinjectSummary: String?
+
+    private var isAutoReinjectScheduled = false
+    private var reinjectFailedIdentifiers: Set<String> = []
+
     private let applicationChanged = PassthroughSubject<Void, Never>()
     private var cancellables = Set<AnyCancellable>()
     private var darwinNotifyToken: Int32 = NOTIFY_TOKEN_INVALID
@@ -165,6 +183,8 @@ final class AppListModel: ObservableObject {
         notify_register_dispatch("com.apple.LaunchServices.ApplicationsChanged", &darwinNotifyToken, .main) { [weak self] _ in
             self?.applicationChanged.send()
         }
+
+        scheduleAutoReinject()
     }
 
     deinit {
@@ -178,6 +198,7 @@ final class AppListModel: ObservableObject {
         allApplications.forEach { $0.appList = self }
         _allApplications = allApplications
         performFilter()
+        scheduleAutoReinject()
     }
 
     func performFilter() {
@@ -208,6 +229,108 @@ final class AppListModel: ObservableObject {
             activeScopeApps = groupedAppList(filteredApplications.filter { $0.isFromTroll })
         case .system:
             activeScopeApps = groupedAppList(filteredApplications.filter { $0.isFromApple })
+        }
+    }
+
+    // MARK: - Automatic Re-injection
+
+    /// Apps whose persisted plug-ins are still on disk, but whose bundle is no longer patched.
+    func applicationsAwaitingReinject() -> [App] {
+        _allApplications.filter { app in
+            app.isUser &&
+                !app.isAdvertisement &&
+                app.hasPersistedAssets &&
+                !app.isInjected &&
+                !reinjectFailedIdentifiers.contains(app.bid)
+        }
+    }
+
+    /// Debounces the automatic pass so the list can render first.
+    func scheduleAutoReinject() {
+        guard !isAutoReinjectScheduled else { return }
+        isAutoReinjectScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+            self?.isAutoReinjectScheduled = false
+            self?.autoReinjectIfNeeded()
+        }
+    }
+
+    /// Re-applies persisted plug-ins to apps that lost their patch, usually after an App Store update.
+    func autoReinjectIfNeeded() {
+        guard !isSelectorMode,
+              isAutoReinjectEnabled,
+              !isReinjecting,
+              InjectorV3.main.isPrivileged
+        else {
+            return
+        }
+
+        let targets = applicationsAwaitingReinject()
+        guard !targets.isEmpty else { return }
+
+        reinject(targets)
+    }
+
+    /// Re-injects the persisted assets of the given apps on a background queue.
+    func reinject(_ apps: [App]) {
+        guard !apps.isEmpty, !isReinjecting else { return }
+
+        isReinjecting = true
+        reinjectTotal = apps.count
+        reinjectSummary = nil
+
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            guard let self else { return }
+
+            var succeeded = 0
+            var failed = 0
+
+            for app in apps {
+                let assetURLs = InjectorV3.main.persistedAssetURLs(bid: app.bid)
+                guard !assetURLs.isEmpty else { continue }
+
+                do {
+                    let injector = try InjectorV3(app.url)
+                    if injector.appID.isEmpty { injector.appID = app.bid }
+                    if injector.teamID.isEmpty { injector.teamID = app.teamID }
+                    try injector.inject(assetURLs, shouldPersist: true)
+                    succeeded += 1
+                } catch {
+                    DDLogError("Auto re-inject failed for \(app.bid): \(error)", ddlog: InjectorV3.main.logger)
+                    failed += 1
+                    DispatchQueue.main.async {
+                        self.reinjectFailedIdentifiers.insert(app.bid)
+                    }
+                }
+
+                DispatchQueue.main.async { app.reload() }
+            }
+
+            DispatchQueue.main.async {
+                self.isReinjecting = false
+
+                if succeeded > 0 {
+                    self.reinjectSummary = String(
+                        format: NSLocalizedString("Re-injected %d application(s).", comment: ""),
+                        succeeded
+                    )
+                }
+
+                if failed > 0 {
+                    self.reinjectSummary = String(
+                        format: NSLocalizedString("Failed to re-inject %d application(s). Check the log for details.", comment: ""),
+                        failed
+                    )
+                }
+
+                if self.reinjectSummary != nil {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+                        self?.reinjectSummary = nil
+                    }
+                }
+
+                self.reload()
+            }
         }
     }
 

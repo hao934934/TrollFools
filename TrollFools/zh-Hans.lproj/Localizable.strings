@@ -324,3 +324,18 @@
 
 /* No comment provided by engineer. */
 "Unpin" = "取消置顶";
+
+/* No comment provided by engineer. */
+"Re-injecting %d application(s)…" = "正在重新注入 %d 个 App…";
+
+/* No comment provided by engineer. */
+"Re-injected %d application(s)." = "已重新注入 %d 个 App。";
+
+/* No comment provided by engineer. */
+"Failed to re-inject %d application(s). Check the log for details." = "%d 个 App 重新注入失败，详情见日志。";
+
+/* No comment provided by engineer. */
+"Auto re-inject after app updates: On" = "App 更新后自动重新注入：开";
+
+/* No comment provided by engineer. */
+"Auto re-inject after app updates: Off" = "App 更新后自动重新注入：关";

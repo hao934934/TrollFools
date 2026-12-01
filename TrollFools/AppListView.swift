@@ -33,6 +33,9 @@ struct AppListView: View {
     @AppStorage("isWarningHidden")
     var isWarningHidden: Bool = false
 
+    @AppStorage("AutoReinjectPersistedPlugIns")
+    var autoReinject: Bool = true
+
     var shouldShowAdvertisement: Bool {
         !isAdvertisementHidden &&
             !appList.filter.isSearching &&
@@ -295,6 +298,16 @@ struct AppListView: View {
 
     var topSection: some View {
         Section {
+            if appList.isReinjecting {
+                reinjectingRow
+                    .transition(.opacity)
+            } else if let summary = appList.reinjectSummary {
+                Text(summary)
+                    .font(.subheadline)
+                    .foregroundColor(.secondary)
+                    .transition(.opacity)
+            }
+
             if AppListModel.hasTrollStore && appList.isRebuildNeeded {
                 rebuildButton
                     .transition(.opacity)
@@ -311,6 +324,11 @@ struct AppListView: View {
                 }
 
                 if !appList.filter.isSearching && !appList.filter.showPatchedOnly && !appList.isRebuildNeeded {
+                    if !appList.isSelectorMode {
+                        autoReinjectToggle
+                            .transition(.opacity)
+                    }
+
                     paddedHeaderFooterText(
                         appList.activeScope == .system
                             ? NSLocalizedString("Only removable system applications are eligible and listed.", comment: "")
@@ -323,6 +341,30 @@ struct AppListView: View {
             }
         }
         .id("TopSection")
+    }
+
+    var reinjectingRow: some View {
+        HStack(spacing: 10) {
+            ProgressView()
+
+            Text(String(format: NSLocalizedString("Re-injecting %d application(s)…", comment: ""), appList.reinjectTotal))
+                .font(.subheadline)
+        }
+        .padding(.vertical, 2)
+    }
+
+    var autoReinjectToggle: some View {
+        Button {
+            autoReinject.toggle()
+            if autoReinject {
+                appList.scheduleAutoReinject()
+            }
+        } label: {
+            Text(autoReinject
+                ? NSLocalizedString("Auto re-inject after app updates: On", comment: "")
+                : NSLocalizedString("Auto re-inject after app updates: Off", comment: ""))
+                .font(.footnote)
+        }
     }
 
     var rebuildButton: some View {
