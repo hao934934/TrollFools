@@ -214,6 +214,47 @@ extension InjectorV3 {
 
     // MARK: - Path Finder
 
+    /// Resolves the frameworks the main executable links **directly** and returns
+    /// the smallest one that is not encrypted.
+    ///
+    /// This only reads the executable's own load commands and then stats a handful
+    /// of files, instead of walking `Frameworks/` and parsing every Mach-O in it.
+    fileprivate func firstAvailableLinkedMachO(_ executableURL: URL) -> URL? {
+        guard let dylibs = try? loadedDylibsOfMachO(executableURL) else {
+            return nil
+        }
+
+        DDLogInfo("Main executable is encrypted, \(dylibs.count) linked dylibs to resolve", ddlog: logger)
+
+        let frameworksPrefix = frameworksDirectoryURL.path + "/"
+        var candidates: [(url: URL, size: Int)] = []
+
+        for dylib in dylibs {
+            guard dylib.hasPrefix("@rpath/") || dylib.hasPrefix("@executable_path/") else { continue }
+            guard let url = resolveLoadCommand(dylib), url.path.hasPrefix(frameworksPrefix) else { continue }
+
+            let size = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? Int.max
+            candidates.append((url, size))
+        }
+
+        // Smallest first: the chosen binary is copied, patched and re-signed later,
+        // and all of that work is linear in file size.
+        candidates.sort { $0.size < $1.size }
+
+        for candidate in candidates.prefix(8) {
+            if (try? isProtectedMachO(candidate.url)) == false {
+                let sizeText = candidate.size == Int.max
+                    ? "unknown"
+                    : ByteCountFormatter.string(fromByteCount: Int64(candidate.size), countStyle: .file)
+                DDLogInfo("Injecting into linked framework: \(candidate.url.lastPathComponent) (\(sizeText))", ddlog: logger)
+                return candidate.url
+            }
+        }
+
+        DDLogInfo("No usable linked framework among \(candidates.count) candidates, falling back to full scan", ddlog: logger)
+        return nil
+    }
+
     /// 选择注入目标，按风险从低到高：
     /// 1. 主程序未加密 → 只注主程序（必被加载）。
     /// 2. 主程序加密 → 取主程序**直接链接**的第一个可用框架，它一定会被 dyld 加载。
@@ -223,11 +264,21 @@ extension InjectorV3 {
         // both the safest and by far the cheapest target. Without this check every
         // injection enumerated and parsed every Mach-O under Frameworks/ — hundreds
         // of files on large apps — only to inject the main binary in the end.
-        if let executableURL = try? locateExecutableInBundle(bundleURL),
-           (try? isProtectedMachO(executableURL)) == false
-        {
-            DDLogInfo("Main executable is available, injecting into: \(executableURL.lastPathComponent)", ddlog: logger)
-            return [executableURL]
+        if let executableURL = try? locateExecutableInBundle(bundleURL) {
+            if (try? isProtectedMachO(executableURL)) == false {
+                DDLogInfo("Main executable is available, injecting into: \(executableURL.lastPathComponent)", ddlog: logger)
+                return [executableURL]
+            }
+
+            // The main executable is encrypted (App Store builds), so it cannot be
+            // patched. Pick a framework it links directly instead: dyld always loads
+            // those. Resolving them from the executable's own load commands avoids
+            // enumerating and parsing every Mach-O under Frameworks/ — on Douyin
+            // that directory holds hundreds of frameworks and the scan alone took
+            // most of the injection time.
+            if let linkedMachO = firstAvailableLinkedMachO(executableURL) {
+                return [linkedMachO]
+            }
         }
 
         let allMachOs = try frameworkMachOsInBundle(bundleURL)

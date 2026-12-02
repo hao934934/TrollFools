@@ -94,7 +94,41 @@ extension InjectorV3 {
     }
 
     fileprivate func collectModifiedMachOs() throws -> [URL] {
-        try frameworkMachOsInBundle(bundleURL)
+        // A patched binary always sits next to its `.troll-fools.bak` backup, so the
+        // backups alone identify what we changed. Walking the backups only stats
+        // entries; going through `frameworkMachOsInBundle` instead re-parsed the
+        // load commands of every framework in the bundle (hundreds on large apps).
+        let frameworksURL = bundleURL.appendingPathComponent("Frameworks", isDirectory: true)
+        let suffix = ".\(Self.alternateSuffix)"
+
+        if let enumerator = FileManager.default.enumerator(
+            at: frameworksURL,
+            includingPropertiesForKeys: [.isRegularFileKey],
+            options: [.skipsHiddenFiles]
+        ) {
+            var result: [URL] = []
+
+            for case let itemURL as URL in enumerator {
+                if enumerator.level > 2 {
+                    enumerator.skipDescendants()
+                    continue
+                }
+
+                let path = itemURL.path
+                guard path.hasSuffix(suffix) else { continue }
+
+                let originalURL = URL(fileURLWithPath: String(path.dropLast(suffix.count)))
+                guard FileManager.default.fileExists(atPath: originalURL.path) else { continue }
+
+                result.append(originalURL)
+            }
+
+            if !result.isEmpty {
+                return result
+            }
+        }
+
+        return try frameworkMachOsInBundle(bundleURL)
             .filter { hasAlternate($0) }.elements
     }
 
