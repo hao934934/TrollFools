@@ -234,7 +234,72 @@ extension InjectorV3 {
             }
             .sorted(by: { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending })
 
-        return dylibURLs + frameworkURLs
+        // Plug-ins may also sit next to the executable (bundle root layout).
+        // Only report ones that some Mach-O actually links against, so an app's
+        // own stray dylibs are never mistaken for injected plug-ins.
+        let referencedNames = referencedAssetNamesInBundle(target)
+        let rootDylibURLs = bundleContentURLs(for: target)
+            .filter {
+                $0.pathExtension.lowercased() == "dylib" &&
+                    !$0.lastPathComponent.hasPrefix("libswift") &&
+                    !Self.ignoredDylibAndFrameworkNames.contains($0.lastPathComponent.lowercased()) &&
+                    referencedNames.contains($0.lastPathComponent)
+            }
+            .sorted(by: { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending })
+
+        let rootFrameworkURLs = bundleContentURLs(for: target)
+            .filter {
+                $0.pathExtension.lowercased() == "framework" &&
+                    !Self.ignoredDylibAndFrameworkNames.contains($0.lastPathComponent.lowercased())
+            }
+            .filter {
+                (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
+            }
+            .filter {
+                referencedNames.contains($0.lastPathComponent)
+            }
+            .sorted(by: { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending })
+
+        return dylibURLs + rootDylibURLs + frameworkURLs + rootFrameworkURLs
+    }
+
+    fileprivate func bundleContentURLs(for target: URL) -> [URL] {
+        (try? FileManager.default.contentsOfDirectory(
+            at: target,
+            includingPropertiesForKeys: [.isDirectoryKey]
+        )) ?? []
+    }
+
+    /// Last path component of every dylib/framework the bundle's Mach-Os link against.
+    /// Walks the frameworks directly instead of calling `frameworkMachOsInBundle`,
+    /// so listing plug-ins never touches the fallback state used by the injector UI.
+    fileprivate func referencedAssetNamesInBundle(_ target: URL) -> Set<String> {
+        var names = Set<String>()
+        var machOs: [URL] = []
+
+        if let executableURL = try? locateExecutableInBundle(target) {
+            machOs.append(executableURL)
+        }
+
+        let frameworksURL = target.appendingPathComponent("Frameworks")
+        if let contents = try? FileManager.default.contentsOfDirectory(
+            at: frameworksURL,
+            includingPropertiesForKeys: [.isDirectoryKey]
+        ) {
+            for item in contents where item.pathExtension.lowercased() == "framework" {
+                if let frameworkExecutable = try? locateExecutableInBundle(item) {
+                    machOs.append(frameworkExecutable)
+                }
+            }
+        }
+
+        for machO in machOs {
+            guard let dylibs = try? loadedDylibsOfMachO(machO) else { continue }
+            for dylib in dylibs {
+                names.insert(URL(fileURLWithPath: dylib).lastPathComponent)
+            }
+        }
+        return names
     }
 
     func markBundlesAsInjected(_ bundleURLs: [URL], privileged: Bool) throws {
