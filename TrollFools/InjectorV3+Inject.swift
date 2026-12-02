@@ -219,6 +219,17 @@ extension InjectorV3 {
     /// 2. 主程序加密 → 取主程序**直接链接**的第一个可用框架，它一定会被 dyld 加载。
     /// 3. 都找不到 → 退回 Frameworks/ 中的全部可用候选，逐个插入 load command。
     fileprivate func locateAvailableMachOs() throws -> [URL] {
+        // Fast path: a decrypted main executable is always loaded by dyld, so it is
+        // both the safest and by far the cheapest target. Without this check every
+        // injection enumerated and parsed every Mach-O under Frameworks/ — hundreds
+        // of files on large apps — only to inject the main binary in the end.
+        if let executableURL = try? locateExecutableInBundle(bundleURL),
+           (try? isProtectedMachO(executableURL)) == false
+        {
+            DDLogInfo("Main executable is available, injecting into: \(executableURL.lastPathComponent)", ddlog: logger)
+            return [executableURL]
+        }
+
         let allMachOs = try frameworkMachOsInBundle(bundleURL)
 
         DDLogInfo("Mach-O scan: \(allMachOs.count) candidates in \(bundleURL.lastPathComponent)", ddlog: logger)
@@ -245,18 +256,9 @@ extension InjectorV3 {
             }
         }
 
-        // 主程序可用时无需兜底：它一定会被加载，注入一份即可。
+        // 主程序加密，退一步：注入主程序**直接链接**的框架。dyld 一定会加载它，
+        // 比盲选 Frameworks/ 里的第一个安全，也不会像全量注入那样改动几十个二进制。
         if let executableURL = try? locateExecutableInBundle(bundleURL) {
-            let executablePath = executableURL.resolvingSymlinksInPath().standardizedFileURL.path
-            if let mainMachO = availableMachOs.first(where: {
-                $0.resolvingSymlinksInPath().standardizedFileURL.path == executablePath
-            }) {
-                DDLogInfo("Main executable is available, injecting into: \(mainMachO.lastPathComponent)", ddlog: logger)
-                return [mainMachO]
-            }
-
-            // 主程序加密，退一步：注入主程序**直接链接**的框架。dyld 一定会加载它，
-            // 比盲选 Frameworks/ 里的第一个安全，也不会像全量注入那样改动几十个二进制。
             for dylib in (try? loadedDylibsOfMachO(executableURL)) ?? [] {
                 let name = URL(fileURLWithPath: dylib).lastPathComponent
                 guard !name.isEmpty else { continue }
