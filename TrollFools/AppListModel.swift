@@ -452,6 +452,12 @@ final class AppListModel: ObservableObject {
                     let injector = try InjectorV3(app.url)
                     if injector.appID.isEmpty { injector.appID = app.bid }
                     if injector.teamID.isEmpty { injector.teamID = app.teamID }
+
+                    // Patching an already patched bundle signs the Mach-Os a second
+                    // time, which can leave them failing to load. Detach first so
+                    // every pass starts from the original binary.
+                    try injector.ejectAll(shouldDesist: false)
+
                     try injector.inject(assetURLs, shouldPersist: true)
                     succeeded += 1
                     succeededNames.append(app.name)
