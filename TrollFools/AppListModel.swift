@@ -294,6 +294,16 @@ final class AppListModel: ObservableObject {
             self?.applicationChanged.send()
         }
 
+        // `ApplicationsChanged` is not guaranteed to reach an app sitting in the
+        // background, so rescan every time the UI comes back to the foreground.
+        NotificationCenter.default
+            .publisher(for: UIApplication.willEnterForegroundNotification)
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                self?.reload()
+            }
+            .store(in: &cancellables)
+
         scheduleAutoReinject()
     }
 
@@ -384,11 +394,24 @@ final class AppListModel: ObservableObject {
               !isReinjecting,
               InjectorV3.main.isPrivileged || Self.hasTrollStore
         else {
+            DDLogInfo(
+                "Auto re-inject skipped: selector=\(isSelectorMode) enabled=\(isAutoReinjectEnabled) running=\(isReinjecting) privileged=\(InjectorV3.main.isPrivileged) trollStore=\(Self.hasTrollStore)",
+                ddlog: InjectorV3.main.logger
+            )
             return
         }
 
         let targets = applicationsAwaitingReinject()
-        guard !targets.isEmpty else { return }
+        guard !targets.isEmpty else {
+            let withBackups = _allApplications.filter { $0.hasPersistedAssets }
+            DDLogInfo(
+                "Auto re-inject: nothing to do. \(withBackups.count) app(s) have backups: \(withBackups.map { "\($0.name)(\($0.isInjected ? "injected" : "detached"))" })",
+                ddlog: InjectorV3.main.logger
+            )
+            return
+        }
+
+        DDLogInfo("Auto re-inject: \(targets.count) app(s) — \(targets.map { $0.name })", ddlog: InjectorV3.main.logger)
 
         reinject(targets)
     }
@@ -444,7 +467,10 @@ final class AppListModel: ObservableObject {
 
             for app in apps {
                 let assetURLs = self.enabledPersistedAssetURLs(for: app)
-                guard !assetURLs.isEmpty else { continue }
+                guard !assetURLs.isEmpty else {
+                    DDLogInfo("Auto re-inject: skipped \(app.bid), every plug-in is switched off", ddlog: InjectorV3.main.logger)
+                    continue
+                }
 
                 DispatchQueue.main.async { self.reinjectCurrentName = app.name }
 
@@ -454,9 +480,20 @@ final class AppListModel: ObservableObject {
                     if injector.teamID.isEmpty { injector.teamID = app.teamID }
 
                     // Patching an already patched bundle signs the Mach-Os a second
-                    // time, which can leave them failing to load. Detach first so
-                    // every pass starts from the original binary.
-                    try injector.ejectAll(shouldDesist: false)
+                    // time, which can leave them failing to load, so detach first.
+                    //
+                    // Only do it when the bundle really carries our patch, and only
+                    // for the plug-ins we are about to re-apply. `ejectAll` enumerates
+                    // every dylib under Frameworks/ and treats the app's own libraries
+                    // as plug-ins: it used to throw on the first one it could not find
+                    // a backup for, which made the whole pass fail silently.
+                    if InjectorV3.main.checkIsInjectedAppBundle(app.url) {
+                        let frameworksURL = app.url.appendingPathComponent("Frameworks", isDirectory: true)
+                        let inBundleURLs = assetURLs.map {
+                            frameworksURL.appendingPathComponent($0.lastPathComponent)
+                        }
+                        try? injector.eject(inBundleURLs, shouldDesist: false)
+                    }
 
                     try injector.inject(assetURLs, shouldPersist: true)
                     succeeded += 1
