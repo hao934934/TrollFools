@@ -147,6 +147,7 @@
 
 /* No comment provided by engineer. */
 "Injected Plug-Ins" = "已注入的插件";
+"Inactive Plug-Ins" = "未开启";
 
 /* No comment provided by engineer. */
 "Injecting" = "注入中";
