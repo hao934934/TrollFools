@@ -24,6 +24,9 @@ struct EjectListView: View {
 
     @State var isWarningPresented = false
 
+    /// The "inactive" group starts collapsed so the injected plug-ins stay in sight.
+    @State var isDisabledSectionExpanded = false
+
     @StateObject var viewControllerHost = ViewControllerHost()
 
     @AppStorage var useWeakReference: Bool
@@ -142,16 +145,33 @@ struct EjectListView: View {
     var ejectListView: some View {
         List {
             Section {
-                ForEach(ejectList.filteredPlugIns) {
+                ForEach(ejectList.enabledPlugIns) {
                     deletablePlugInCell($0)
                 }
-                .onDelete(perform: deletePlugIns)
+                .onDelete { offsets in
+                    deletePlugIns(offsets.map { ejectList.enabledPlugIns[$0] })
+                }
             } header: {
                 paddedHeaderFooterText(ejectList.filteredPlugIns.isEmpty
                     ? NSLocalizedString("No Injected Plug-Ins", comment: "")
                     : NSLocalizedString("Injected Plug-Ins", comment: ""))
             } footer: {
                 paddedHeaderFooterText(NSLocalizedString("After the app upgrade, any injected plugins will be disabled. You will need to manually re-enable them.", comment: ""))
+            }
+
+            if !ejectList.disabledPlugIns.isEmpty {
+                Section {
+                    if isDisabledSectionExpanded || ejectList.filter.isSearching {
+                        ForEach(ejectList.disabledPlugIns) {
+                            deletablePlugInCell($0)
+                        }
+                        .onDelete { offsets in
+                            deletePlugIns(offsets.map { ejectList.disabledPlugIns[$0] })
+                        }
+                    }
+                } header: {
+                    disabledSectionHeader
+                }
             }
 
             Section {
@@ -328,12 +348,10 @@ struct EjectListView: View {
         }
     }
 
-    private func deletePlugIns(at offsets: IndexSet) {
+    private func deletePlugIns(_ plugInsToRemove: [InjectedPlugIn]) {
         var logFileURL: URL?
 
         do {
-            let plugInsToRemove = offsets.map { ejectList.filteredPlugIns[$0] }
-
             let enabledURLsToRemove = plugInsToRemove
                 .filter { $0.isEnabled }
                 .map { $0.url }
@@ -672,6 +690,25 @@ struct EjectListView: View {
     }
 
     @ViewBuilder
+    @ViewBuilder
+    private var disabledSectionHeader: some View {
+        HStack(spacing: 6) {
+            paddedHeaderFooterText(NSLocalizedString("Inactive Plug-Ins", comment: ""))
+            Spacer()
+            Text("\(ejectList.disabledPlugIns.count)")
+                .font(.footnote)
+            Image(systemName: "chevron.up")
+                .font(.system(size: 11, weight: .semibold))
+                .rotationEffect(.degrees(isDisabledSectionExpanded ? 0 : 180))
+        }
+        .contentShape(Rectangle())
+        .onTapGesture {
+            withAnimation(.easeInOut(duration: 0.2)) {
+                isDisabledSectionExpanded.toggle()
+            }
+        }
+    }
+
     private func paddedHeaderFooterText(_ content: String) -> some View {
         if #available(iOS 15, *) {
             Text(content)

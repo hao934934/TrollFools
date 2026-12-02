@@ -70,4 +70,14 @@ final class EjectListModel: ObservableObject {
         }
         processingPlugIn = plugIn
     }
+
+    // MARK: - Grouping
+
+    var enabledPlugIns: [InjectedPlugIn] {
+        filteredPlugIns.filter(\.isEnabled)
+    }
+
+    var disabledPlugIns: [InjectedPlugIn] {
+        filteredPlugIns.filter { !$0.isEnabled }
+    }
 }
