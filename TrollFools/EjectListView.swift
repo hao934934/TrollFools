@@ -152,7 +152,7 @@ struct EjectListView: View {
                     deletePlugIns(offsets.map { ejectList.enabledPlugIns[$0] })
                 }
             } header: {
-                paddedHeaderFooterText(ejectList.filteredPlugIns.isEmpty
+                paddedHeaderFooterText(ejectList.enabledPlugIns.isEmpty
                     ? NSLocalizedString("No Injected Plug-Ins", comment: "")
                     : NSLocalizedString("Injected Plug-Ins", comment: ""))
             } footer: {
@@ -690,7 +690,6 @@ struct EjectListView: View {
     }
 
     @ViewBuilder
-    @ViewBuilder
     private var disabledSectionHeader: some View {
         HStack(spacing: 6) {
             paddedHeaderFooterText(NSLocalizedString("Inactive Plug-Ins", comment: ""))
@@ -709,6 +708,7 @@ struct EjectListView: View {
         }
     }
 
+    @ViewBuilder
     private func paddedHeaderFooterText(_ content: String) -> some View {
         if #available(iOS 15, *) {
             Text(content)
