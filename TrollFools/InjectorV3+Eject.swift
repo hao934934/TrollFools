@@ -102,6 +102,21 @@ extension InjectorV3 {
 
     fileprivate func removeLoadCommandOfAsset(_ assetURL: URL, from target: URL) throws {
         let name = try loadCommandNameOfAsset(assetURL)
-        try cmdRemoveLoadCommandDylib(target, name: name)
+
+        // Drop every reference that points at this file, regardless of the
+        // layout it was injected with (`Frameworks/` or the bundle root).
+        let itemName: String
+        if name.hasPrefix("@rpath/") {
+            itemName = String(name.dropFirst("@rpath/".count))
+        } else if name.hasPrefix("@executable_path/") {
+            itemName = String(name.dropFirst("@executable_path/".count))
+        } else {
+            itemName = name
+        }
+
+        let dylibs = (try? loadedDylibsOfMachO(target)) ?? []
+        for dylib in dylibs where dylib.hasSuffix("/" + itemName) {
+            try cmdRemoveLoadCommandDylib(target, name: dylib)
+        }
     }
 }
