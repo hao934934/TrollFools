@@ -8,6 +8,7 @@
 import CocoaLumberjackSwift
 import notify
 import Combine
+import Foundation
 import OrderedCollections
 import SwiftUI
 
@@ -60,6 +61,81 @@ final class PinnedAppsStore: ObservableObject {
 
     private func persist() {
         UserDefaults.standard.set(identifiers.joined(separator: "\n"), forKey: Self.storageKey)
+    }
+}
+
+// MARK: - Disabled Plug-Ins Store
+
+/// Remembers plug-ins the user switched off from the plug-in list.
+///
+/// A disabled plug-in keeps its copy under `PersistentPlugins/<bundle-id>/`,
+/// because switching it off only detaches it from the host app. Without this
+/// record the automatic re-injection would silently switch it back on the next
+/// time the host app gets updated.
+final class DisabledPlugInsStore {
+    static let shared = DisabledPlugInsStore()
+
+    private static let storageKey = "DisabledPlugInNamesByApp"
+
+    private let lock = NSLock()
+    private var mapping: [String: Set<String>]
+
+    private init() {
+        mapping = Self.loadFromDisk()
+    }
+
+    private static func loadFromDisk() -> [String: Set<String>] {
+        guard let data = UserDefaults.standard.data(forKey: storageKey),
+              let raw = try? JSONDecoder().decode([String: [String]].self, from: data)
+        else {
+            return [:]
+        }
+        return raw.mapValues(Set.init)
+    }
+
+    /// Must be called with `lock` held.
+    private func persistLocked() {
+        let raw = mapping.mapValues { Array($0).sorted() }
+        guard let data = try? JSONEncoder().encode(raw) else { return }
+        UserDefaults.standard.set(data, forKey: Self.storageKey)
+    }
+
+    func isDisabled(bid: String, name: String) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return mapping[bid]?.contains(name) ?? false
+    }
+
+    func disabledNames(bid: String) -> Set<String> {
+        lock.lock()
+        defer { lock.unlock() }
+        return mapping[bid] ?? []
+    }
+
+    func setDisabled(_ disabled: Bool, bid: String, names: [String]) {
+        guard !names.isEmpty else { return }
+        lock.lock()
+        defer { lock.unlock() }
+
+        var set = mapping[bid] ?? []
+        if disabled {
+            set.formUnion(names)
+        } else {
+            set.subtract(names)
+        }
+        if set.isEmpty {
+            mapping.removeValue(forKey: bid)
+        } else {
+            mapping[bid] = set
+        }
+        persistLocked()
+    }
+
+    func removeAll(bid: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard mapping.removeValue(forKey: bid) != nil else { return }
+        persistLocked()
     }
 }
 
@@ -246,8 +322,17 @@ final class AppListModel: ObservableObject {
                 !app.isAdvertisement &&
                 app.hasPersistedAssets &&
                 !app.isInjected &&
-                (includeFailed || !reinjectFailedIdentifiers.contains(app.bid))
+                (includeFailed || !reinjectFailedIdentifiers.contains(app.bid)) &&
+                !enabledPersistedAssetURLs(for: app).isEmpty
         }
+    }
+
+    /// Persisted plug-ins of the app that the user has not switched off.
+    private func enabledPersistedAssetURLs(for app: App) -> [URL] {
+        let allURLs = InjectorV3.main.persistedAssetURLs(bid: app.bid)
+        let disabled = DisabledPlugInsStore.shared.disabledNames(bid: app.bid)
+        guard !disabled.isEmpty else { return allURLs }
+        return allURLs.filter { !disabled.contains($0.lastPathComponent) }
     }
 
     /// Debounces the automatic pass so the list can render first.
@@ -328,7 +413,7 @@ final class AppListModel: ObservableObject {
             var firstError: String?
 
             for app in apps {
-                let assetURLs = InjectorV3.main.persistedAssetURLs(bid: app.bid)
+                let assetURLs = self.enabledPersistedAssetURLs(for: app)
                 guard !assetURLs.isEmpty else { continue }
 
                 DispatchQueue.main.async { self.reinjectCurrentName = app.name }
