@@ -384,7 +384,6 @@ struct AppListView: View {
                 ))
             }
             .font(.footnote)
-            .fontWeight(.medium)
         }
     }
 
