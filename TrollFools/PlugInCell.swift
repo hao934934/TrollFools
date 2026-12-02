@@ -81,11 +81,19 @@ struct PlugInCell: View {
                 }
             }
         }
+        .disabled(ejectList.processingPlugIn != nil)
         .onAppear {
             isEnabled = plugIn.isEnabled
         }
         .onChange(of: isEnabled) { value in
             ejectList.togglePlugIn(plugIn, isEnabled: value)
+        }
+        .onChange(of: plugIn.isEnabled) { value in
+            // Keep the switch in sync with the bundle after an inject/eject pass,
+            // so a failed toggle flips back instead of lying about the state.
+            if isEnabled != value {
+                isEnabled = value
+            }
         }
         .contextMenu {
             if #available(iOS 16.4, *) {
