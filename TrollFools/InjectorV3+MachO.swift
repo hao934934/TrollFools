@@ -11,11 +11,26 @@ import OrderedCollections
 
 extension InjectorV3 {
     func isMachO(_ target: URL) -> Bool {
-        if (try? MachOKit.loadFromFile(url: target)) != nil {
-            true
-        } else {
-            false
+        // Only the leading magic is needed to answer this question. Going through
+        // `MachOKit.loadFromFile` also reads and parses the whole load-command
+        // list, which costs a separate open + read for every entry while
+        // enumerating `Frameworks/` — hundreds of files on large apps.
+        guard let fileHandle = try? FileHandle(forReadingFrom: target) else {
+            return false
         }
+        defer { try? fileHandle.close() }
+
+        guard let data = try? fileHandle.read(upToCount: 4), data.count == 4 else {
+            return false
+        }
+
+        let bytes = [UInt8](data)
+        let raw = UInt32(bytes[0])
+            | UInt32(bytes[1]) << 8
+            | UInt32(bytes[2]) << 16
+            | UInt32(bytes[3]) << 24
+
+        return Magic(rawValue: raw) != nil
     }
 
     func isProtectedMachO(_ target: URL) throws -> Bool {
@@ -157,7 +172,7 @@ extension InjectorV3 {
         return nil
     }
 
-    fileprivate func resolveLoadCommand(_ name: String) -> URL? {
+    func resolveLoadCommand(_ name: String) -> URL? {
         guard (name.hasPrefix("@rpath/") && !name.hasPrefix("@rpath/libswift")) || name.hasPrefix("@executable_path/") else {
             return nil
         }
