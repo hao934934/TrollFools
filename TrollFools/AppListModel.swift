@@ -72,70 +72,100 @@ final class PinnedAppsStore: ObservableObject {
 /// because switching it off only detaches it from the host app. Without this
 /// record the automatic re-injection would silently switch it back on the next
 /// time the host app gets updated.
+///
+/// The record is a marker file shipped next to the plug-in itself: switching off
+/// `Foo.dylib` drops an empty `Foo.dylib.disabled` beside it. Living on disk means
+/// it survives a TrollFools reinstall (UserDefaults does not) and it can never
+/// drift away from the plug-in it describes.
 final class DisabledPlugInsStore {
     static let shared = DisabledPlugInsStore()
 
-    private static let storageKey = "DisabledPlugInNamesByApp"
+    private static let markerSuffix = ".disabled"
+    private static let legacyStorageKey = "DisabledPlugInNamesByApp"
 
     private let lock = NSLock()
-    private var mapping: [String: Set<String>]
 
     private init() {
-        mapping = Self.loadFromDisk()
+        migrateLegacyRecordsIfNeeded()
     }
 
-    private static func loadFromDisk() -> [String: Set<String>] {
-        guard let data = UserDefaults.standard.data(forKey: storageKey),
-              let raw = try? JSONDecoder().decode([String: [String]].self, from: data)
-        else {
-            return [:]
-        }
-        return raw.mapValues(Set.init)
-    }
-
-    /// Must be called with `lock` held.
-    private func persistLocked() {
-        let raw = mapping.mapValues { Array($0).sorted() }
-        guard let data = try? JSONEncoder().encode(raw) else { return }
-        UserDefaults.standard.set(data, forKey: Self.storageKey)
-    }
+    // MARK: - Reads
 
     func isDisabled(bid: String, name: String) -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return mapping[bid]?.contains(name) ?? false
+        FileManager.default.fileExists(atPath: markerURL(bid: bid, name: name).path)
     }
 
     func disabledNames(bid: String) -> Set<String> {
         lock.lock()
         defer { lock.unlock() }
-        return mapping[bid] ?? []
+        return disabledNamesLocked(bid: bid)
     }
+
+    // MARK: - Writes
 
     func setDisabled(_ disabled: Bool, bid: String, names: [String]) {
         guard !names.isEmpty else { return }
         lock.lock()
         defer { lock.unlock() }
 
-        var set = mapping[bid] ?? []
-        if disabled {
-            set.formUnion(names)
-        } else {
-            set.subtract(names)
+        let fileManager = FileManager.default
+        try? fileManager.createDirectory(at: directoryURL(bid: bid), withIntermediateDirectories: true)
+
+        for name in names {
+            let url = markerURL(bid: bid, name: name)
+            if disabled {
+                if !fileManager.fileExists(atPath: url.path) {
+                    fileManager.createFile(atPath: url.path, contents: Data())
+                }
+            } else {
+                try? fileManager.removeItem(at: url)
+            }
         }
-        if set.isEmpty {
-            mapping.removeValue(forKey: bid)
-        } else {
-            mapping[bid] = set
-        }
-        persistLocked()
     }
 
     func removeAll(bid: String) {
         lock.lock()
         defer { lock.unlock() }
-        guard mapping.removeValue(forKey: bid) != nil else { return }
-        persistLocked()
+
+        for name in disabledNamesLocked(bid: bid) {
+            try? FileManager.default.removeItem(at: markerURL(bid: bid, name: name))
+        }
+    }
+
+    // MARK: - Helpers
+
+    private func directoryURL(bid: String) -> URL {
+        InjectorV3.persistentPlugInsRootURL.appendingPathComponent(bid, isDirectory: true)
+    }
+
+    private func markerURL(bid: String, name: String) -> URL {
+        directoryURL(bid: bid).appendingPathComponent(name + Self.markerSuffix)
+    }
+
+    /// Must be called with `lock` held.
+    private func disabledNamesLocked(bid: String) -> Set<String> {
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: directoryURL(bid: bid).path) else {
+            return []
+        }
+        return Set(names
+            .filter { $0.hasSuffix(Self.markerSuffix) }
+            .map { String($0.dropLast(Self.markerSuffix.count)) })
+    }
+
+    /// Earlier builds kept the list in `UserDefaults`, which is wiped when TrollFools
+    /// is reinstalled. Move those records to marker files once, then drop the old key.
+    private func migrateLegacyRecordsIfNeeded() {
+        guard let data = UserDefaults.standard.data(forKey: Self.legacyStorageKey),
+              let raw = try? JSONDecoder().decode([String: [String]].self, from: data)
+        else {
+            return
+        }
+
+        for (bid, names) in raw {
+            setDisabled(true, bid: bid, names: names)
+        }
+
+        UserDefaults.standard.removeObject(forKey: Self.legacyStorageKey)
     }
 }
 

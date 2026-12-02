@@ -30,8 +30,11 @@ extension InjectorV3 {
 
     func desist(_ assetURLs: [URL]) {
         for filteredURL in filteredURLs(assetURLs) {
-            let destURL = persistentPlugInsDirectoryURL.appendingPathComponent(filteredURL.lastPathComponent)
+            let name = filteredURL.lastPathComponent
+            let destURL = persistentPlugInsDirectoryURL.appendingPathComponent(name)
             try? cmdRemove(destURL, recursively: checkIsDirectory(destURL))
+            // The backup is gone for good, so its disabled marker should go too.
+            DisabledPlugInsStore.shared.setDisabled(false, bid: appID, names: [name])
         }
     }
 
