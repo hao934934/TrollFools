@@ -296,11 +296,17 @@ final class AppListModel: ObservableObject {
 
         // `ApplicationsChanged` is not guaranteed to reach an app sitting in the
         // background, so rescan every time the UI comes back to the foreground.
+        // Rebuilding the whole list here (hundreds of bundles, several reads each)
+        // made the app feel sluggish; only the entries that carry backups need
+        // their patch state recomputed.
         NotificationCenter.default
             .publisher(for: UIApplication.willEnterForegroundNotification)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in
-                self?.reload()
+                guard let self else { return }
+                self._allApplications.filter { $0.hasPersistedAssets }.forEach { $0.reload() }
+                self.refreshPendingReinjectCount()
+                self.scheduleAutoReinject()
             }
             .store(in: &cancellables)
 
