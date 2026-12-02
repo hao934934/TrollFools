@@ -18,6 +18,7 @@ struct EjectListView: View {
     @State var isEnablingAll = false
     @State var isDisablingAll = false
     @State var isDeletingAll = false
+    @State var isTogglingPlugIn = false
     @State var isExportingAll = false
     @State var isErrorOccurred = false
     @State var lastError: Error?
@@ -39,7 +40,7 @@ struct EjectListView: View {
     }
 
     var shouldDisableActions: Bool {
-        isEnablingAll || isDisablingAll || isDeletingAll
+        isEnablingAll || isDisablingAll || isDeletingAll || isTogglingPlugIn
     }
 
     init(_ app: App) {
@@ -144,6 +145,21 @@ struct EjectListView: View {
 
     var ejectListView: some View {
         List {
+            if isTogglingPlugIn {
+                Section {
+                    HStack(spacing: 12) {
+                        ProgressView()
+
+                        Text(NSLocalizedString("Applying changes…", comment: ""))
+                            .font(.subheadline)
+                            .foregroundColor(.secondary)
+
+                        Spacer()
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
+
             Section {
                 ForEach(ejectList.enabledPlugIns) {
                     deletablePlugInCell($0)
@@ -412,57 +428,81 @@ struct EjectListView: View {
     }
 
     private func togglePlugIn(_ plugIn: InjectedPlugIn) {
-        var logFileURL: URL?
+        guard !isTogglingPlugIn else { return }
 
-        do {
-            let plugInURLsToProcess = [plugIn.url]
+        let wasEnabled = plugIn.isEnabled
+        let plugInURL = plugIn.url
+        let plugInName = plugInURL.lastPathComponent
+        let app = ejectList.app
 
-            let injector = try InjectorV3(ejectList.app.url)
-            logFileURL = injector.latestLogFileURL
+        // `@AppStorage` is main-thread affine, snapshot before leaving the main queue.
+        let useWeakReference = useWeakReference
+        let preferMainExecutable = preferMainExecutable
+        let useFrameworkEnumerationFallback = useFrameworkEnumerationFallback
+        let injectStrategy = injectStrategy
 
-            if injector.appID.isEmpty {
-                injector.appID = ejectList.app.bid
+        isTogglingPlugIn = true
+
+        // Patching a Mach-O takes seconds; running it here used to freeze the list.
+        DispatchQueue.global(qos: .userInitiated).async {
+            var logFileURL: URL?
+            var failure: NSError?
+
+            do {
+                let injector = try InjectorV3(app.url)
+                logFileURL = injector.latestLogFileURL
+
+                if injector.appID.isEmpty {
+                    injector.appID = app.bid
+                }
+
+                if injector.teamID.isEmpty {
+                    injector.teamID = app.teamID
+                }
+
+                injector.useWeakReference = useWeakReference
+                injector.preferMainExecutable = preferMainExecutable
+                injector.useFrameworkEnumerationFallback = useFrameworkEnumerationFallback
+                injector.injectStrategy = injectStrategy
+
+                if wasEnabled {
+                    try injector.eject([plugInURL], shouldDesist: false)
+                } else {
+                    try injector.inject([plugInURL], shouldPersist: false)
+                }
+
+                // `wasEnabled == true` means the plug-in was injected, so the user just switched it off.
+                DisabledPlugInsStore.shared.setDisabled(
+                    wasEnabled,
+                    bid: app.bid,
+                    names: [plugInName]
+                )
+            } catch {
+                DDLogError("\(error)", ddlog: InjectorV3.main.logger)
+
+                var userInfo: [String: Any] = [
+                    NSLocalizedDescriptionKey: error.localizedDescription,
+                ]
+
+                if let logFileURL {
+                    userInfo[NSURLErrorKey] = logFileURL
+                }
+
+                failure = NSError(domain: Constants.gErrorDomain, code: 0, userInfo: userInfo)
             }
 
-            if injector.teamID.isEmpty {
-                injector.teamID = ejectList.app.teamID
+            DispatchQueue.main.async {
+                isTogglingPlugIn = false
+                ejectList.processingPlugIn = nil
+
+                ejectList.app.reload()
+                ejectList.reload()
+
+                if let failure {
+                    lastError = failure
+                    isErrorOccurred = true
+                }
             }
-
-            injector.useWeakReference = useWeakReference
-            injector.preferMainExecutable = preferMainExecutable
-            injector.useFrameworkEnumerationFallback = useFrameworkEnumerationFallback
-            injector.injectStrategy = injectStrategy
-
-            if plugIn.isEnabled {
-                try injector.eject(plugInURLsToProcess, shouldDesist: false)
-            } else {
-                try injector.inject(plugInURLsToProcess, shouldPersist: false)
-            }
-
-            // `isEnabled == true` means the plug-in was injected, so the user just switched it off.
-            DisabledPlugInsStore.shared.setDisabled(
-                plugIn.isEnabled,
-                bid: ejectList.app.bid,
-                names: plugInURLsToProcess.map { $0.lastPathComponent }
-            )
-
-            ejectList.app.reload()
-            ejectList.reload()
-        } catch {
-            DDLogError("\(error)", ddlog: InjectorV3.main.logger)
-
-            var userInfo: [String: Any] = [
-                NSLocalizedDescriptionKey: error.localizedDescription,
-            ]
-
-            if let logFileURL {
-                userInfo[NSURLErrorKey] = logFileURL
-            }
-
-            let nsErr = NSError(domain: Constants.gErrorDomain, code: 0, userInfo: userInfo)
-
-            lastError = nsErr
-            isErrorOccurred = true
         }
     }
 
