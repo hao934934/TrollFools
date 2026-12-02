@@ -71,24 +71,33 @@ extension InjectorV3 {
         }
 
         let substrateFwkURL = try prepareSubstrate()
-        guard let targetMachO = try locateAvailableMachO() else {
+        let targetMachOs = try locateAvailableMachOs()
+        guard !targetMachOs.isEmpty else {
             DDLogError("All Mach-Os are protected", ddlog: logger)
 
             throw Error.generic(NSLocalizedString("No eligible framework found.\n\nIt is usually not a bug with TrollFools itself, but rather with the target app. You may re-install that from App Store. You can’t use TrollFools with apps installed via “Asspp” or tweaks like “NoAppThinning”.", comment: ""))
         }
 
-        DDLogInfo("Best matched Mach-O is \(targetMachO.path)", ddlog: logger)
+        DDLogInfo("Best matched Mach-Os (\(targetMachOs.count)): \(targetMachOs.map { $0.lastPathComponent })", ddlog: logger)
 
         let resourceURLs: [URL] = [substrateFwkURL] + assetURLs
-        try makeAlternate(targetMachO)
+        try copyfiles(resourceURLs)
+
+        var preparedTargets: [URL] = []
         do {
-            try copyfiles(resourceURLs)
-            for assetURL in assetURLs {
-                try insertLoadCommandOfAsset(assetURL, to: targetMachO)
+            for targetMachO in targetMachOs {
+                try makeAlternate(targetMachO)
+                preparedTargets.append(targetMachO)
+
+                for assetURL in assetURLs {
+                    try insertLoadCommandOfAsset(assetURL, to: targetMachO)
+                }
+                try applyCoreTrustBypass(targetMachO)
             }
-            try applyCoreTrustBypass(targetMachO)
         } catch {
-            try? restoreAlternate(targetMachO)
+            for target in preparedTargets.reversed() {
+                try? restoreAlternate(target)
+            }
             try? batchRemove(resourceURLs)
             throw error
         }
@@ -205,12 +214,15 @@ extension InjectorV3 {
 
     // MARK: - Path Finder
 
-    fileprivate func locateAvailableMachO() throws -> URL? {
+    /// 多点注入：主程序未加密时只注主程序（必被加载）；
+    /// 主程序加密时返回 Frameworks/ 中所有可用候选，逐个插入 load command。
+    /// 避免“单点命中 App 从未 dlopen 的闲置框架”导致插件注入成功却不生效。
+    fileprivate func locateAvailableMachOs() throws -> [URL] {
         let allMachOs = try frameworkMachOsInBundle(bundleURL)
 
         DDLogInfo("Mach-O scan: \(allMachOs.count) candidates in \(bundleURL.lastPathComponent)", ddlog: logger)
 
-        var selectedMachO: URL?
+        var availableMachOs: [URL] = []
         var encryptedCount = 0
         var unreadableCount = 0
         for (index, machO) in allMachOs.enumerated() {
@@ -224,9 +236,7 @@ extension InjectorV3 {
                     DDLogInfo("  [\(index + 1)/\(allMachOs.count)] ENCRYPTED \(machO.lastPathComponent) (\(sizeStr))", ddlog: logger)
                 } else {
                     DDLogInfo("  [\(index + 1)/\(allMachOs.count)] AVAILABLE \(machO.lastPathComponent) (\(sizeStr))", ddlog: logger)
-                    if selectedMachO == nil {
-                        selectedMachO = machO
-                    }
+                    availableMachOs.append(machO)
                 }
             } catch {
                 unreadableCount += 1
@@ -234,16 +244,27 @@ extension InjectorV3 {
             }
         }
 
-        if let selected = selectedMachO {
-            DDLogInfo("Selected Mach-O: \(selected.lastPathComponent)", ddlog: logger)
-        } else {
+        // 主程序可用时无需兜底：它一定会被加载，注入一份即可。
+        if let executableURL = try? locateExecutableInBundle(bundleURL) {
+            let executablePath = executableURL.resolvingSymlinksInPath().standardizedFileURL.path
+            if let mainMachO = availableMachOs.first(where: {
+                $0.resolvingSymlinksInPath().standardizedFileURL.path == executablePath
+            }) {
+                DDLogInfo("Main executable is available, injecting into: \(mainMachO.lastPathComponent)", ddlog: logger)
+                return [mainMachO]
+            }
+        }
+
+        if availableMachOs.isEmpty {
             DDLogError(
                 "No available Mach-O found: \(encryptedCount) encrypted, \(unreadableCount) unreadable, \(allMachOs.count - encryptedCount - unreadableCount) unavailable",
                 ddlog: logger
             )
+        } else {
+            DDLogInfo("Selected \(availableMachOs.count) Mach-Os: \(availableMachOs.map { $0.lastPathComponent })", ddlog: logger)
         }
 
-        return selectedMachO
+        return availableMachOs
     }
 
     fileprivate static func findResource(_ name: String, fileExtension: String) -> URL {
