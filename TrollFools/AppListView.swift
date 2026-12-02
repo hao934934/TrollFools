@@ -327,6 +327,11 @@ struct AppListView: View {
                     if !appList.isSelectorMode {
                         autoReinjectToggle
                             .transition(.opacity)
+
+                        if appList.pendingReinjectCount > 0 && !appList.isReinjecting {
+                            manualReinjectButton
+                                .transition(.opacity)
+                        }
                     }
 
                     paddedHeaderFooterText(
@@ -364,6 +369,22 @@ struct AppListView: View {
                 ? NSLocalizedString("Auto re-inject after app updates: On", comment: "")
                 : NSLocalizedString("Auto re-inject after app updates: Off", comment: ""))
                 .font(.footnote)
+        }
+    }
+
+    var manualReinjectButton: some View {
+        Button {
+            appList.performManualReinject()
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "arrow.triangle.2.circlepath")
+                Text(String(
+                    format: NSLocalizedString("Re-inject %d app(s) now", comment: ""),
+                    appList.pendingReinjectCount
+                ))
+            }
+            .font(.footnote)
+            .fontWeight(.medium)
         }
     }
 

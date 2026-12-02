@@ -137,6 +137,8 @@ final class AppListModel: ObservableObject {
     @Published var isReinjecting: Bool = false
     @Published var reinjectTotal: Int = 0
     @Published var reinjectSummary: String?
+    /// Number of apps whose persisted plug-ins are waiting to be re-applied.
+    @Published var pendingReinjectCount: Int = 0
 
     private var isAutoReinjectScheduled = false
     private var reinjectFailedIdentifiers: Set<String> = []
@@ -198,6 +200,7 @@ final class AppListModel: ObservableObject {
         allApplications.forEach { $0.appList = self }
         _allApplications = allApplications
         performFilter()
+        refreshPendingReinjectCount()
         scheduleAutoReinject()
     }
 
@@ -235,13 +238,13 @@ final class AppListModel: ObservableObject {
     // MARK: - Automatic Re-injection
 
     /// Apps whose persisted plug-ins are still on disk, but whose bundle is no longer patched.
-    func applicationsAwaitingReinject() -> [App] {
+    func applicationsAwaitingReinject(includeFailed: Bool = false) -> [App] {
         _allApplications.filter { app in
             app.isUser &&
                 !app.isAdvertisement &&
                 app.hasPersistedAssets &&
                 !app.isInjected &&
-                !reinjectFailedIdentifiers.contains(app.bid)
+                (includeFailed || !reinjectFailedIdentifiers.contains(app.bid))
         }
     }
 
@@ -257,10 +260,12 @@ final class AppListModel: ObservableObject {
 
     /// Re-applies persisted plug-ins to apps that lost their patch, usually after an App Store update.
     func autoReinjectIfNeeded() {
+        // TrollFools installed via TrollStore runs as `mobile`, so `isPrivileged` is false even
+        // though root-owned helper spawns still work. Only bail out when neither path is available.
         guard !isSelectorMode,
               isAutoReinjectEnabled,
               !isReinjecting,
-              InjectorV3.main.isPrivileged
+              InjectorV3.main.isPrivileged || Self.hasTrollStore
         else {
             return
         }
@@ -269,6 +274,25 @@ final class AppListModel: ObservableObject {
         guard !targets.isEmpty else { return }
 
         reinject(targets)
+    }
+
+    /// Recomputes the number of apps awaiting re-injection so the UI can surface them.
+    func refreshPendingReinjectCount() {
+        pendingReinjectCount = applicationsAwaitingReinject(includeFailed: true).count
+    }
+
+    /// Runs a user-initiated pass, clearing previous failures so they get another chance.
+    func performManualReinject() {
+        reinjectFailedIdentifiers.removeAll()
+        let targets = applicationsAwaitingReinject(includeFailed: true)
+        guard !targets.isEmpty else { return }
+        reinject(targets)
+    }
+
+    /// Re-applies the persisted plug-ins of a single app, used by the per-app context menu.
+    func reinjectSingle(_ app: App) {
+        reinjectFailedIdentifiers.remove(app.bid)
+        reinject([app])
     }
 
     /// Re-injects the persisted assets of the given apps on a background queue.
@@ -284,6 +308,7 @@ final class AppListModel: ObservableObject {
 
             var succeeded = 0
             var failed = 0
+            var firstError: String?
 
             for app in apps {
                 let assetURLs = InjectorV3.main.persistedAssetURLs(bid: app.bid)
@@ -298,6 +323,9 @@ final class AppListModel: ObservableObject {
                 } catch {
                     DDLogError("Auto re-inject failed for \(app.bid): \(error)", ddlog: InjectorV3.main.logger)
                     failed += 1
+                    if firstError == nil {
+                        firstError = "\(app.name): \(error.localizedDescription)"
+                    }
                     DispatchQueue.main.async {
                         self.reinjectFailedIdentifiers.insert(app.bid)
                     }
@@ -317,10 +345,14 @@ final class AppListModel: ObservableObject {
                 }
 
                 if failed > 0 {
-                    self.reinjectSummary = String(
+                    var summary = String(
                         format: NSLocalizedString("Failed to re-inject %d application(s). Check the log for details.", comment: ""),
                         failed
                     )
+                    if let firstError {
+                        summary += "\n" + firstError
+                    }
+                    self.reinjectSummary = summary
                 }
 
                 if self.reinjectSummary != nil {

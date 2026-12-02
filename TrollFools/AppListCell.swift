@@ -148,6 +148,14 @@ struct AppListCell: View {
             Label(NSLocalizedString("Launch", comment: ""), systemImage: "command")
         }
 
+        if app.isUser, !app.isAdvertisement, app.hasPersistedAssets, !app.isInjected {
+            Button {
+                appList.reinjectSingle(app)
+            } label: {
+                Label(NSLocalizedString("Re-inject Saved PlugIns", comment: ""), systemImage: "arrow.triangle.2.circlepath")
+            }
+        }
+
         if AppListModel.hasTrollStore && app.isAllowedToAttachOrDetach {
             if app.isDetached {
                 Button {

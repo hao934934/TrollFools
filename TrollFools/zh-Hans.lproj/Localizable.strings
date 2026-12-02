@@ -339,3 +339,9 @@
 
 /* No comment provided by engineer. */
 "Auto re-inject after app updates: Off" = "App 更新后自动重新注入：关";
+
+/* No comment provided by engineer. */
+"Re-inject %d app(s) now" = "有 %d 个 App 待重新注入，点此处理";
+
+/* No comment provided by engineer. */
+"Re-inject Saved PlugIns" = "重新注入已备份插件";
