@@ -310,6 +310,9 @@ struct AppListView: View {
                         if appList.pendingReinjectCount > 0 && !appList.isReinjecting {
                             manualReinjectButton
                                 .transition(.opacity)
+                        } else if !appList.isReinjecting {
+                            reinjectUpToDateText
+                                .transition(.opacity)
                         }
                     }
 
@@ -361,8 +364,16 @@ struct AppListView: View {
         }
     }
 
-    var manualReinjectButton: some View {
-        Button {
+    var reinjectUpToDateText: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "checkmark.circle")
+            Text(NSLocalizedString("No pending re-injection.", comment: ""))
+        }
+        .font(.footnote)
+        .foregroundColor(.secondary)
+    }
+
+    var manualReinjectButton: some View {        Button {
             appList.performManualReinject()
         } label: {
             HStack(spacing: 6) {

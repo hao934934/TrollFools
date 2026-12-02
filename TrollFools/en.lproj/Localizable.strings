@@ -319,3 +319,6 @@
 
 /* No comment provided by engineer. */
 "Applying changes…" = "Applying changes…";
+
+/* No comment provided by engineer. */
+"No pending re-injection." = "No pending re-injection.";
