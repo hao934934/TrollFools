@@ -358,3 +358,6 @@
 
 /* No comment provided by engineer. */
 " and %d more" = " 等 %d 个";
+
+/* No comment provided by engineer. */
+"Applying changes…" = "正在处理…";
