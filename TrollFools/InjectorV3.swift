@@ -69,6 +69,12 @@ final class InjectorV3 {
     // MARK: - Instance Methods
 
     func terminateApp() {
+        // Never signal our own process: TrollFools is listed among the apps, and a
+        // re-inject aimed at itself used to take the UI down with it.
+        let targetPath = bundleURL.resolvingSymlinksInPath().standardizedFileURL.path
+        let selfPath = Bundle.main.bundleURL.resolvingSymlinksInPath().standardizedFileURL.path
+        guard targetPath != selfPath else { return }
+
         TFUtilKillAll(executableURL.lastPathComponent, true)
     }
 
