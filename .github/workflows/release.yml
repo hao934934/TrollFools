@@ -10,15 +10,13 @@ env:
   THEOS: ""
   VERSION: "0.0.0-0"
 
+permissions:
+  contents: write
+
 jobs:
   fetch-and-release:
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
-      - name: Setup Xcode
-        uses: maxim-lobanov/setup-xcode@v1
-        with:
-          xcode-version: '15.4'
-
       - name: Checkout Repository
         uses: actions/checkout@v4.1.1
 
