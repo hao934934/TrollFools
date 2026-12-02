@@ -156,17 +156,17 @@ extension InjectorV3 {
     // MARK: - Load Commands
 
     func loadCommandNameOfAsset(_ assetURL: URL) throws -> String {
-        var name = "@rpath/"
+        var name = "@executable_path/"
 
         if checkIsBundle(assetURL) {
             precondition(assetURL.pathExtension == "framework", "Invalid framework: \(assetURL.path)")
             let machO = try locateExecutableInBundle(assetURL)
-            name += machO.pathComponents.suffix(2).joined(separator: "/") // @rpath/XXX.framework/XXX
+            name += machO.pathComponents.suffix(2).joined(separator: "/") // @executable_path/XXX.framework/XXX
             precondition(name.contains(".framework/"), "Invalid framework name: \(name)")
         } else {
             precondition(assetURL.pathExtension == "dylib", "Invalid dylib: \(assetURL.path)")
             name += assetURL.lastPathComponent
-            precondition(name.hasSuffix(".dylib"), "Invalid dylib name: \(name)") // @rpath/XXX.dylib
+            precondition(name.hasSuffix(".dylib"), "Invalid dylib name: \(name)") // @executable_path/XXX.dylib
         }
 
         return name
@@ -175,19 +175,33 @@ extension InjectorV3 {
     fileprivate func insertLoadCommandOfAsset(_ assetURL: URL, to target: URL) throws {
         let name = try loadCommandNameOfAsset(assetURL)
 
+        // Re-point any earlier reference (e.g. the old `Frameworks/` layout) to
+        // the new location first, otherwise the same dylib would be loaded twice.
+        try standardizeLoadCommandDylib(target, to: name)
+
+        let existing = (try? loadedDylibsOfMachO(target)) ?? []
+        if existing.contains(name) {
+            DDLogInfo("Load command already present: \(name)", ddlog: logger)
+            return
+        }
+
         try cmdInsertLoadCommandRuntimePath(target, name: "@executable_path/Frameworks")
         try cmdInsertLoadCommandDylib(target, name: name, weak: useWeakReference)
-        try standardizeLoadCommandDylib(target, to: name)
     }
 
     fileprivate func standardizeLoadCommandDylib(_ target: URL, to name: String) throws {
-        precondition(name.hasPrefix("@rpath/"), "Invalid dylib name: \(name)")
-
-        let itemName = String(name[name.index(name.startIndex, offsetBy: 7)...])
+        let itemName: String
+        if name.hasPrefix("@rpath/") {
+            itemName = String(name.dropFirst("@rpath/".count))
+        } else if name.hasPrefix("@executable_path/") {
+            itemName = String(name.dropFirst("@executable_path/".count))
+        } else {
+            preconditionFailure("Invalid dylib name: \(name)")
+        }
         let dylibs = try loadedDylibsOfMachO(target)
 
         for dylib in dylibs {
-            if dylib.hasSuffix("/" + itemName) {
+            if dylib.hasSuffix("/" + itemName) && dylib != name {
                 try cmdChangeLoadCommandDylib(target, from: dylib, to: name)
             }
         }
@@ -195,20 +209,28 @@ extension InjectorV3 {
 
     // MARK: - Path Clone
 
-    fileprivate func copyfiles(_ assetURLs: [URL]) throws {
-        let targetURLs = assetURLs.map {
-            frameworksDirectoryURL.appendingPathComponent($0.lastPathComponent)
+    /// Plug-ins go straight into the app bundle root (the LCSign layout), so a
+    /// plug-in never has to be referenced through `@rpath`. Only CydiaSubstrate
+    /// stays in `Frameworks/`, which every plug-in links against.
+    fileprivate func destinationURL(for assetURL: URL) -> URL {
+        if assetURL.lastPathComponent == Self.substrateFwkName {
+            return frameworksDirectoryURL.appendingPathComponent(assetURL.lastPathComponent)
         }
+        return bundleURL.appendingPathComponent(assetURL.lastPathComponent)
+    }
 
-        for (assetURL, targetURL) in zip(assetURLs, targetURLs) {
+    fileprivate func copyfiles(_ assetURLs: [URL]) throws {
+        for assetURL in assetURLs {
+            let targetURL = destinationURL(for: assetURL)
             try cmdCopy(from: assetURL, to: targetURL, clone: true, overwrite: true)
             try cmdChangeOwnerToInstalld(targetURL, recursively: checkIsDirectory(assetURL))
         }
     }
 
     fileprivate func batchRemove(_ assetURLs: [URL]) throws {
-        try assetURLs.forEach {
-            try cmdRemove($0, recursively: checkIsDirectory($0))
+        for assetURL in assetURLs {
+            let targetURL = destinationURL(for: assetURL)
+            try cmdRemove(targetURL, recursively: checkIsDirectory(assetURL))
         }
     }
 
