@@ -361,3 +361,6 @@
 
 /* No comment provided by engineer. */
 "Applying changes…" = "正在处理…";
+
+/* No comment provided by engineer. */
+"No pending re-injection." = "暂无待重新注入的应用";
