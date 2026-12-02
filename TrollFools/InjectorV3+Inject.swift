@@ -214,9 +214,10 @@ extension InjectorV3 {
 
     // MARK: - Path Finder
 
-    /// 多点注入：主程序未加密时只注主程序（必被加载）；
-    /// 主程序加密时返回 Frameworks/ 中所有可用候选，逐个插入 load command。
-    /// 避免“单点命中 App 从未 dlopen 的闲置框架”导致插件注入成功却不生效。
+    /// 选择注入目标，按风险从低到高：
+    /// 1. 主程序未加密 → 只注主程序（必被加载）。
+    /// 2. 主程序加密 → 取主程序**直接链接**的第一个可用框架，它一定会被 dyld 加载。
+    /// 3. 都找不到 → 退回 Frameworks/ 中的全部可用候选，逐个插入 load command。
     fileprivate func locateAvailableMachOs() throws -> [URL] {
         let allMachOs = try frameworkMachOsInBundle(bundleURL)
 
@@ -252,6 +253,21 @@ extension InjectorV3 {
             }) {
                 DDLogInfo("Main executable is available, injecting into: \(mainMachO.lastPathComponent)", ddlog: logger)
                 return [mainMachO]
+            }
+
+            // 主程序加密，退一步：注入主程序**直接链接**的框架。dyld 一定会加载它，
+            // 比盲选 Frameworks/ 里的第一个安全，也不会像全量注入那样改动几十个二进制。
+            for dylib in (try? loadedDylibsOfMachO(executableURL)) ?? [] {
+                let name = URL(fileURLWithPath: dylib).lastPathComponent
+                guard !name.isEmpty else { continue }
+
+                if let linkedMachO = availableMachOs.first(where: {
+                    $0.lastPathComponent == name &&
+                        $0.pathComponents.suffix(2).first == "\(name).framework"
+                }) {
+                    DDLogInfo("Injecting into linked framework: \(linkedMachO.lastPathComponent)", ddlog: logger)
+                    return [linkedMachO]
+                }
             }
         }
 
