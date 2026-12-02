@@ -345,3 +345,15 @@
 
 /* No comment provided by engineer. */
 "Re-inject Saved PlugIns" = "重新注入已备份插件";
+
+/* No comment provided by engineer. */
+"Re-injecting %@…" = "正在注入 %@…";
+
+/* No comment provided by engineer. */
+"Re-injected: %@" = "已重新注入：%@";
+
+/* No comment provided by engineer. */
+"Failed to re-inject: %@" = "重新注入失败：%@";
+
+/* No comment provided by engineer. */
+" and %d more" = " 等 %d 个";

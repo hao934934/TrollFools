@@ -305,6 +305,7 @@ struct AppListView: View {
                 Text(summary)
                     .font(.subheadline)
                     .foregroundColor(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                     .transition(.opacity)
             }
 
@@ -352,10 +353,20 @@ struct AppListView: View {
         HStack(spacing: 10) {
             ProgressView()
 
-            Text(String(format: NSLocalizedString("Re-injecting %d application(s)…", comment: ""), appList.reinjectTotal))
+            Text(reinjectingText)
                 .font(.subheadline)
         }
         .padding(.vertical, 2)
+    }
+
+    var reinjectingText: String {
+        if let name = appList.reinjectCurrentName {
+            return String(format: NSLocalizedString("Re-injecting %@…", comment: ""), name)
+        }
+        return String(
+            format: NSLocalizedString("Re-injecting %d application(s)…", comment: ""),
+            appList.reinjectTotal
+        )
     }
 
     var autoReinjectToggle: some View {

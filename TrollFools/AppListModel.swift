@@ -137,6 +137,8 @@ final class AppListModel: ObservableObject {
     @Published var isReinjecting: Bool = false
     @Published var reinjectTotal: Int = 0
     @Published var reinjectSummary: String?
+    /// Name of the app currently being re-injected, shown in the progress row.
+    @Published var reinjectCurrentName: String?
     /// Number of apps whose persisted plug-ins are waiting to be re-applied.
     @Published var pendingReinjectCount: Int = 0
 
@@ -276,6 +278,19 @@ final class AppListModel: ObservableObject {
         reinject(targets)
     }
 
+    /// Joins app names into a short, readable list.
+    private static func nameList(_ names: [String], limit: Int = 3) -> String {
+        guard !names.isEmpty else { return "" }
+        if names.count <= limit {
+            return names.joined(separator: ", ")
+        }
+        let head = names.prefix(limit).joined(separator: ", ")
+        return head + String(
+            format: NSLocalizedString(" and %d more", comment: ""),
+            names.count - limit
+        )
+    }
+
     /// Recomputes the number of apps awaiting re-injection so the UI can surface them.
     func refreshPendingReinjectCount() {
         pendingReinjectCount = applicationsAwaitingReinject(includeFailed: true).count
@@ -308,11 +323,15 @@ final class AppListModel: ObservableObject {
 
             var succeeded = 0
             var failed = 0
+            var succeededNames: [String] = []
+            var failedNames: [String] = []
             var firstError: String?
 
             for app in apps {
                 let assetURLs = InjectorV3.main.persistedAssetURLs(bid: app.bid)
                 guard !assetURLs.isEmpty else { continue }
+
+                DispatchQueue.main.async { self.reinjectCurrentName = app.name }
 
                 do {
                     let injector = try InjectorV3(app.url)
@@ -320,9 +339,11 @@ final class AppListModel: ObservableObject {
                     if injector.teamID.isEmpty { injector.teamID = app.teamID }
                     try injector.inject(assetURLs, shouldPersist: true)
                     succeeded += 1
+                    succeededNames.append(app.name)
                 } catch {
                     DDLogError("Auto re-inject failed for \(app.bid): \(error)", ddlog: InjectorV3.main.logger)
                     failed += 1
+                    failedNames.append(app.name)
                     if firstError == nil {
                         firstError = "\(app.name): \(error.localizedDescription)"
                     }
@@ -336,11 +357,12 @@ final class AppListModel: ObservableObject {
 
             DispatchQueue.main.async {
                 self.isReinjecting = false
+                self.reinjectCurrentName = nil
 
                 if succeeded > 0 {
                     self.reinjectSummary = String(
-                        format: NSLocalizedString("Re-injected %d application(s).", comment: ""),
-                        succeeded
+                        format: NSLocalizedString("Re-injected: %@", comment: ""),
+                        Self.nameList(succeededNames)
                     )
                 }
 
@@ -349,6 +371,12 @@ final class AppListModel: ObservableObject {
                         format: NSLocalizedString("Failed to re-inject %d application(s). Check the log for details.", comment: ""),
                         failed
                     )
+                    if !failedNames.isEmpty {
+                        summary = String(
+                            format: NSLocalizedString("Failed to re-inject: %@", comment: ""),
+                            Self.nameList(failedNames)
+                        )
+                    }
                     if let firstError {
                         summary += "\n" + firstError
                     }
@@ -356,7 +384,7 @@ final class AppListModel: ObservableObject {
                 }
 
                 if self.reinjectSummary != nil {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 12) { [weak self] in
                         self?.reinjectSummary = nil
                     }
                 }
