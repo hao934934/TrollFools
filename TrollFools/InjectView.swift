@@ -138,6 +138,13 @@ struct InjectView: View {
             injector.injectStrategy = injectStrategy
 
             try injector.inject(urlList, shouldPersist: true)
+
+            // Injecting a plug-in by hand counts as turning it back on.
+            let injectedNames = urlList
+                .filter { ["bundle", "dylib", "framework"].contains($0.pathExtension.lowercased()) }
+                .map { $0.lastPathComponent }
+            DisabledPlugInsStore.shared.setDisabled(false, bid: app.bid, names: injectedNames)
+
             return .success(SuccessPayload(
                 logFileURL: injector.latestLogFileURL,
                 didUseFallback: injector.didUseMachOEnumerationFallback

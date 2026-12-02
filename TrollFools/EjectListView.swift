@@ -366,6 +366,13 @@ struct EjectListView: View {
                 injector.desist(disabledURLsToRemove)
             }
 
+            // Whatever was removed is gone for good, so forget its disabled marker too.
+            DisabledPlugInsStore.shared.setDisabled(
+                false,
+                bid: ejectList.app.bid,
+                names: plugInsToRemove.map { $0.url.lastPathComponent }
+            )
+
             ejectList.app.reload()
             ejectList.reload()
         } catch {
@@ -414,6 +421,13 @@ struct EjectListView: View {
                 try injector.inject(plugInURLsToProcess, shouldPersist: false)
             }
 
+            // `isEnabled == true` means the plug-in was injected, so the user just switched it off.
+            DisabledPlugInsStore.shared.setDisabled(
+                plugIn.isEnabled,
+                bid: ejectList.app.bid,
+                names: plugInURLsToProcess.map { $0.lastPathComponent }
+            )
+
             ejectList.app.reload()
             ejectList.reload()
         } catch {
@@ -438,6 +452,9 @@ struct EjectListView: View {
         let disabledPlugInURLs = ejectList.injectedPlugIns
             .filter { !$0.isEnabled }
             .map { $0.url }
+
+        let appBID = ejectList.app.bid
+        let disabledPlugInNames = disabledPlugInURLs.map { $0.lastPathComponent }
 
         var logFileURL: URL?
 
@@ -483,6 +500,11 @@ struct EjectListView: View {
 
                 do {
                     try injector.inject(disabledPlugInURLs, shouldPersist: false)
+                    DisabledPlugInsStore.shared.setDisabled(
+                        false,
+                        bid: appBID,
+                        names: disabledPlugInNames
+                    )
                 } catch {
                     DispatchQueue.main.async {
                         DDLogError("\(error)", ddlog: InjectorV3.main.logger)
@@ -514,6 +536,10 @@ struct EjectListView: View {
 
     private func deleteAll(shouldDesist: Bool) {
         var logFileURL: URL?
+
+        let appBID = ejectList.app.bid
+        let persistedNames = InjectorV3.main.persistedAssetURLs(bid: appBID)
+            .map { $0.lastPathComponent }
 
         do {
             let injector = try InjectorV3(ejectList.app.url)
@@ -557,6 +583,17 @@ struct EjectListView: View {
 
                 do {
                     try injector.ejectAll(shouldDesist: shouldDesist)
+                    if shouldDesist {
+                        // Everything was removed from disk, drop the markers as well.
+                        DisabledPlugInsStore.shared.removeAll(bid: appBID)
+                    } else {
+                        // "Disable all" detaches every plug-in but keeps the copies around.
+                        DisabledPlugInsStore.shared.setDisabled(
+                            true,
+                            bid: appBID,
+                            names: persistedNames
+                        )
+                    }
                 } catch {
                     DispatchQueue.main.async {
                         DDLogError("\(error)", ddlog: InjectorV3.main.logger)
