@@ -65,13 +65,29 @@ extension InjectorV3 {
             return
         }
 
+        // Every stage below is linear in the size of the target binary or in the
+        // number of entries under Frameworks/, which is why the same code takes
+        // seconds on Douyin and a fraction of that on a small app. Printing the
+        // per-stage cost is the only way to tell which one dominates on device.
+        let startedAt = CFAbsoluteTimeGetCurrent()
+        var lastMark = startedAt
+        func lap(_ label: String) {
+            let now = CFAbsoluteTimeGetCurrent()
+            DDLogInfo(String(format: "Inject stage %@: %.0f ms", label, (now - lastMark) * 1000), ddlog: logger)
+            lastMark = now
+        }
+
         try assetURLs.forEach {
             try standardizeLoadCommandDylibToSubstrate($0)
             try applyCoreTrustBypass($0)
         }
+        lap("prepare-plug-ins")
 
         let substrateFwkURL = try prepareSubstrate()
+        lap("substrate")
+
         let targetMachOs = try locateAvailableMachOs()
+        lap("locate-targets")
         guard !targetMachOs.isEmpty else {
             DDLogError("All Mach-Os are protected", ddlog: logger)
 
@@ -82,15 +98,20 @@ extension InjectorV3 {
 
         let resourceURLs: [URL] = [substrateFwkURL] + assetURLs
         try copyfiles(resourceURLs)
+        lap("copy-resources")
 
         var preparedTargets: [URL] = []
         do {
             for targetMachO in targetMachOs {
                 try makeAlternate(targetMachO)
                 preparedTargets.append(targetMachO)
+                lap("backup")
 
                 try insertLoadCommandsOfAssets(assetURLs, to: targetMachO)
+                lap("patch-load-commands")
+
                 try applyCoreTrustBypass(targetMachO)
+                lap("re-sign")
             }
         } catch {
             for target in preparedTargets.reversed() {
@@ -99,6 +120,13 @@ extension InjectorV3 {
             try? batchRemove(resourceURLs)
             throw error
         }
+
+        let totalMS = Int((CFAbsoluteTimeGetCurrent() - startedAt) * 1000)
+        recordInjectedTargets(targetMachOs)
+        DDLogInfo(
+            "Inject timing: \(targetMachOs.map { $0.lastPathComponent }.joined(separator: ",")) (total \(totalMS) ms, targets \(targetMachOs.count))",
+            ddlog: logger
+        )
     }
 
     // MARK: - Core Trust
@@ -174,40 +202,68 @@ extension InjectorV3 {
     ///
     /// 旧实现是「每个插件各插一次 rpath、各读一遍 load commands、各跑一次
     /// install_name_tool」：一个二进制要被完整重写 2N 次，插件越多越慢。
-    /// 现在 rpath 只插一次，dylib 列表只读一次（插入过程中增量维护），
-    /// 路径改写合并成一次 install_name_tool。
+    /// 现在 dylib 命令由 `insert_dylib` 逐个插入（工具限制），rpath 与路径
+    /// 改写合并成一次 install_name_tool，省掉一次全量重写和一次重签。
     fileprivate func insertLoadCommandsOfAssets(_ assetURLs: [URL], to target: URL) throws {
         let names = try assetURLs.map { try loadCommandNameOfAsset($0) }
         guard !names.isEmpty else {
             return
         }
 
-        try cmdInsertLoadCommandRuntimePath(target, name: "@executable_path/Frameworks")
+        // `insert_dylib` only takes one name per run, so the insertions themselves
+        // stay per-asset. Everything else — adding the runtime path and rewriting
+        // the already-loaded paths — goes into a single `install_name_tool` call,
+        // which saves one full rewrite plus one re-signature of the target.
         try cmdInsertLoadCommandsDylib(target, names: names, weak: useWeakReference)
-        try standardizeLoadCommandsDylib(target, to: names)
+        try cmdApplyLoadCommandEdits(target, names: names, runtimePath: "@executable_path/Frameworks")
     }
 
-    fileprivate func standardizeLoadCommandsDylib(_ target: URL, to names: [String]) throws {
-        guard !names.isEmpty else {
+    // MARK: - Injected Target Manifest
+
+    static let targetManifestName = ".troll-fools-targets"
+
+    var targetManifestURL: URL {
+        bundleURL.appendingPathComponent(Self.targetManifestName)
+    }
+
+    /// Remembers which Mach-Os were patched.
+    ///
+    /// Ejecting used to find the patched binaries by walking every entry under
+    /// `Frameworks/` looking for `.troll-fools.bak` files — thousands of directory
+    /// lookups on an app like Douyin. The manifest turns that into a single small
+    /// file read. It is best effort: any failure just falls back to the walk.
+    func recordInjectedTargets(_ targets: [URL]) {
+        let prefix = frameworksDirectoryURL.path + "/"
+        var relativePaths = Set(loadRecordedTargetPaths())
+
+        for target in targets where target.path.hasPrefix(prefix) {
+            relativePaths.insert(String(target.path.dropFirst(prefix.count)))
+        }
+
+        guard let data = try? JSONEncoder().encode(relativePaths.sorted()) else {
             return
         }
+        try? data.write(to: targetManifestURL, options: .atomic)
+    }
 
-        let dylibs = try loadedDylibsOfMachO(target)
-        var changes: [(from: String, to: String)] = []
-        var seen = Set<String>()
-
-        for name in names {
-            precondition(name.hasPrefix("@rpath/"), "Invalid dylib name: \(name)")
-
-            let itemName = String(name.dropFirst("@rpath/".count))
-            for dylib in dylibs where dylib.hasSuffix("/" + itemName) && dylib != name {
-                let key = dylib + "\u{0}" + name
-                guard seen.insert(key).inserted else { continue }
-                changes.append((from: dylib, to: name))
-            }
+    func loadRecordedTargetPaths() -> [String] {
+        guard let data = try? Data(contentsOf: targetManifestURL),
+              let paths = try? JSONDecoder().decode([String].self, from: data)
+        else {
+            return []
         }
+        return paths
+    }
 
-        try cmdChangeLoadCommandsDylib(target, changes: changes)
+    func recordedInjectedTargets() -> [URL] {
+        loadRecordedTargetPaths().compactMap { relativePath in
+            let url = frameworksDirectoryURL.appendingPathComponent(relativePath)
+            return FileManager.default.fileExists(atPath: url.path) ? url : nil
+        }
+    }
+
+    func clearRecordedTargets() {
+        try? FileManager.default.removeItem(at: targetManifestURL)
     }
 
     // MARK: - Path Clone
@@ -258,12 +314,22 @@ extension InjectorV3 {
         // and all of that work is linear in file size.
         candidates.sort { $0.size < $1.size }
 
-        for candidate in candidates.prefix(8) {
+        // Walk every candidate, not just the first few: this list only holds the
+        // frameworks the executable links directly (a few dozen), and checking one
+        // is just a header + load-command read. Bailing out early used to drop us
+        // into the full Frameworks/ scan — hundreds of files, each parsed
+        // recursively — which is exactly what made Douyin slow.
+        var checked = 0
+        for candidate in candidates {
+            checked += 1
             if (try? isProtectedMachO(candidate.url)) == false {
                 let sizeText = candidate.size == Int.max
                     ? "unknown"
                     : ByteCountFormatter.string(fromByteCount: Int64(candidate.size), countStyle: .file)
-                DDLogInfo("Injecting into linked framework: \(candidate.url.lastPathComponent) (\(sizeText))", ddlog: logger)
+                DDLogInfo(
+                    "Injecting into linked framework: \(candidate.url.lastPathComponent) (\(sizeText)), checked \(checked)/\(candidates.count)",
+                    ddlog: logger
+                )
                 return candidate.url
             }
         }

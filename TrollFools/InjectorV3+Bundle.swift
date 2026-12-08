@@ -226,9 +226,8 @@ extension InjectorV3 {
                 $0.pathExtension.lowercased() == "framework" &&
                 !Self.ignoredDylibAndFrameworkNames.contains($0.lastPathComponent.lowercased())
             }
-            .filter {
-                (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
-            }
+            // The injected marker only ever lives inside a directory, so a hit
+            // already proves this entry is one; no extra attribute read needed.
             .filter {
                 checkIsInjectedBundle($0)
             }
@@ -342,12 +341,16 @@ extension InjectorV3 {
     }
 
     func checkIsInjectedBundle(_ target: URL) -> Bool {
-        guard checkIsBundle(target) else {
+        // Check the marker file first. Enumerating a large app means calling this
+        // for every entry under Frameworks/ (several hundred on Douyin); the
+        // marker test is a single lookup, while `checkIsBundle` costs two more
+        // attributes reads on a path that is almost never a plug-in.
+        let markerURL = target.appendingPathComponent(Self.injectedMarkerName)
+        guard FileManager.default.fileExists(atPath: markerURL.path) else {
             return false
         }
 
-        let markerURL = target.appendingPathComponent(Self.injectedMarkerName)
-        return FileManager.default.fileExists(atPath: markerURL.path)
+        return checkIsBundle(target)
     }
 
     func checkIsBundle(_ target: URL) -> Bool {

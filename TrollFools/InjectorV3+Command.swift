@@ -335,6 +335,47 @@ extension InjectorV3 {
         }
     }
 
+    /// Adds the runtime path and rewrites every already-loaded absolute path in a
+    /// single `install_name_tool` run, followed by one re-signature.
+    ///
+    /// Both edits used to be separate runs, and each run rewrote the whole binary
+    /// and re-signed it, so a large target (Douyin's frameworks are tens of MB)
+    /// paid that cost twice for no reason.
+    func cmdApplyLoadCommandEdits(_ target: URL, names: [String], runtimePath: String?) throws {
+        var arguments: [String] = []
+
+        if let runtimePath {
+            let rpaths = (try? runtimePathsOfMachO(target)) ?? []
+            if !rpaths.contains(runtimePath) {
+                arguments.append(contentsOf: ["-add_rpath", runtimePath])
+            }
+        }
+
+        let dylibs = (try? loadedDylibsOfMachO(target)) ?? []
+        var seen = Set<String>()
+
+        for name in names where name.hasPrefix("@rpath/") {
+            let itemName = String(name.dropFirst("@rpath/".count))
+            for dylib in dylibs where dylib.hasSuffix("/" + itemName) && dylib != name {
+                let key = dylib + "\u{0}" + name
+                guard seen.insert(key).inserted else { continue }
+                arguments.append(contentsOf: ["-change", dylib, name])
+            }
+        }
+
+        guard !arguments.isEmpty else {
+            return
+        }
+
+        try cmdPseudoSign(target, force: true)
+
+        arguments.append(target.path)
+        let retCode = try Execute.rootSpawn(binary: Self.installNameToolBinaryURL.path, arguments: arguments, ddlog: logger)
+        guard case let .exit(code) = retCode, code == EXIT_SUCCESS else {
+            try throwCommandFailure("install_name_tool", reason: retCode)
+        }
+    }
+
     /// Rewrites several dylib paths with one `install_name_tool` run and one
     /// re-signature. Doing it per plug-in rewrote the whole binary every time.
     func cmdChangeLoadCommandsDylib(_ target: URL, changes: [(from: String, to: String)]) throws {
@@ -380,6 +421,27 @@ extension InjectorV3 {
         ], ddlog: logger)
         guard case let .exit(code) = retCode, code == EXIT_SUCCESS else {
             try throwCommandFailure("optool", reason: retCode)
+        }
+    }
+
+    /// Removes several dylib commands from one Mach-O, reading its load commands
+    /// once. `optool` still rewrites the file per path, but the parse is no longer
+    /// repeated for every plug-in.
+    func cmdRemoveLoadCommandsDylib(_ target: URL, names: [String]) throws {
+        guard !names.isEmpty else {
+            return
+        }
+
+        var existing = try loadedDylibsOfMachO(target)
+
+        for name in names where existing.contains(name) {
+            let retCode = try Execute.rootSpawn(binary: Self.optoolBinaryURL.path, arguments: [
+                "uninstall", "-p", name, "-t", target.path,
+            ], ddlog: logger)
+            guard case let .exit(code) = retCode, code == EXIT_SUCCESS else {
+                try throwCommandFailure("optool", reason: retCode)
+            }
+            existing.remove(name)
         }
     }
 

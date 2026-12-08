@@ -65,7 +65,17 @@ extension InjectorV3 {
             return
         }
 
+        let startedAt = CFAbsoluteTimeGetCurrent()
+        var lastMark = startedAt
+        func lap(_ label: String) {
+            let now = CFAbsoluteTimeGetCurrent()
+            DDLogInfo(String(format: "Eject stage %@: %.0f ms", label, (now - lastMark) * 1000), ddlog: logger)
+            lastMark = now
+        }
+
         let targetURLs = try collectModifiedMachOs()
+        lap("locate-targets")
+
         guard !targetURLs.isEmpty else {
             DDLogError("Unable to find any modified Mach-Os", ddlog: logger)
             throw Error.generic(NSLocalizedString("No eligible framework found.", comment: ""))
@@ -73,27 +83,53 @@ extension InjectorV3 {
 
         DDLogInfo("Modified Mach-Os \(targetURLs.map { $0.path })", ddlog: logger)
 
+        let names = try assetURLs.map { try loadCommandNameOfAsset($0) }
+        lap("resolve-names")
+
+        // One load-command read per target for the whole batch, one `optool` run
+        // per plug-in (the tool only removes a single path at a time).
+        try targetURLs.forEach { target in
+            try cmdRemoveLoadCommandsDylib(target, names: names)
+        }
         for assetURL in assetURLs {
-            try targetURLs.forEach {
-                try removeLoadCommandOfAsset(assetURL, from: $0)
-            }
             try? cmdRemove(assetURL, recursively: checkIsDirectory(assetURL))
         }
+        lap("remove-load-commands")
 
-        try targetURLs.forEach {
-            try cmdCoreTrustBypass($0, teamID: teamID)
-            try cmdChangeOwnerToInstalld($0)
-        }
-
+        // Restoring the backup replaces the whole binary, so re-signing it first
+        // would be wasted work — and on a large target that is the most expensive
+        // step of all. Only sign when something is left injected.
         if !hasInjectedAsset {
             try targetURLs.forEach { try restoreAlternate($0) }
+            clearRecordedTargets()
 
             let substrateFwkURL = bundleURL.appendingPathComponent("Frameworks/\(Self.substrateFwkName)", isDirectory: true)
             try? cmdRemove(substrateFwkURL, recursively: true)
+        } else {
+            try targetURLs.forEach {
+                try cmdCoreTrustBypass($0, teamID: teamID)
+                try cmdChangeOwnerToInstalld($0)
+            }
         }
+        lap("re-sign / restore")
+
+        let totalMS = Int((CFAbsoluteTimeGetCurrent() - startedAt) * 1000)
+        DDLogInfo(
+            "Eject timing: \(targetURLs.map { $0.lastPathComponent }.joined(separator: ",")) (total \(totalMS) ms)",
+            ddlog: logger
+        )
     }
 
     fileprivate func collectModifiedMachOs() throws -> [URL] {
+        // Fast path: injection records what it patched, so ejecting does not need
+        // to walk the whole bundle. A manifest that no longer matches (the app was
+        // updated, or an older version injected without writing one) is ignored.
+        let recorded = recordedInjectedTargets().filter { hasAlternate($0) }
+        if !recorded.isEmpty {
+            DDLogInfo("Modified Mach-Os from manifest: \(recorded.map { $0.lastPathComponent })", ddlog: logger)
+            return recorded
+        }
+
         // A patched binary always sits next to its `.troll-fools.bak` backup, so the
         // backups alone identify what we changed. Walking the backups only stats
         // entries; going through `frameworkMachOsInBundle` instead re-parsed the
@@ -133,9 +169,4 @@ extension InjectorV3 {
     }
 
     // MARK: - Load Commands
-
-    fileprivate func removeLoadCommandOfAsset(_ assetURL: URL, from target: URL) throws {
-        let name = try loadCommandNameOfAsset(assetURL)
-        try cmdRemoveLoadCommandDylib(target, name: name)
-    }
 }
