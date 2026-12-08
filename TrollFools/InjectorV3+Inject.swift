@@ -89,9 +89,7 @@ extension InjectorV3 {
                 try makeAlternate(targetMachO)
                 preparedTargets.append(targetMachO)
 
-                for assetURL in assetURLs {
-                    try insertLoadCommandOfAsset(assetURL, to: targetMachO)
-                }
+                try insertLoadCommandsOfAssets(assetURLs, to: targetMachO)
                 try applyCoreTrustBypass(targetMachO)
             }
         } catch {
@@ -172,25 +170,44 @@ extension InjectorV3 {
         return name
     }
 
-    fileprivate func insertLoadCommandOfAsset(_ assetURL: URL, to target: URL) throws {
-        let name = try loadCommandNameOfAsset(assetURL)
+    /// 把同一批插件一次写进一个 Mach-O。
+    ///
+    /// 旧实现是「每个插件各插一次 rpath、各读一遍 load commands、各跑一次
+    /// install_name_tool」：一个二进制要被完整重写 2N 次，插件越多越慢。
+    /// 现在 rpath 只插一次，dylib 列表只读一次（插入过程中增量维护），
+    /// 路径改写合并成一次 install_name_tool。
+    fileprivate func insertLoadCommandsOfAssets(_ assetURLs: [URL], to target: URL) throws {
+        let names = try assetURLs.map { try loadCommandNameOfAsset($0) }
+        guard !names.isEmpty else {
+            return
+        }
 
         try cmdInsertLoadCommandRuntimePath(target, name: "@executable_path/Frameworks")
-        try cmdInsertLoadCommandDylib(target, name: name, weak: useWeakReference)
-        try standardizeLoadCommandDylib(target, to: name)
+        try cmdInsertLoadCommandsDylib(target, names: names, weak: useWeakReference)
+        try standardizeLoadCommandsDylib(target, to: names)
     }
 
-    fileprivate func standardizeLoadCommandDylib(_ target: URL, to name: String) throws {
-        precondition(name.hasPrefix("@rpath/"), "Invalid dylib name: \(name)")
+    fileprivate func standardizeLoadCommandsDylib(_ target: URL, to names: [String]) throws {
+        guard !names.isEmpty else {
+            return
+        }
 
-        let itemName = String(name[name.index(name.startIndex, offsetBy: 7)...])
         let dylibs = try loadedDylibsOfMachO(target)
+        var changes: [(from: String, to: String)] = []
+        var seen = Set<String>()
 
-        for dylib in dylibs {
-            if dylib.hasSuffix("/" + itemName) {
-                try cmdChangeLoadCommandDylib(target, from: dylib, to: name)
+        for name in names {
+            precondition(name.hasPrefix("@rpath/"), "Invalid dylib name: \(name)")
+
+            let itemName = String(name.dropFirst("@rpath/".count))
+            for dylib in dylibs where dylib.hasSuffix("/" + itemName) && dylib != name {
+                let key = dylib + "\u{0}" + name
+                guard seen.insert(key).inserted else { continue }
+                changes.append((from: dylib, to: name))
             }
         }
+
+        try cmdChangeLoadCommandsDylib(target, changes: changes)
     }
 
     // MARK: - Path Clone

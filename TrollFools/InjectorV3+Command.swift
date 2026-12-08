@@ -291,6 +291,32 @@ extension InjectorV3 {
         }
     }
 
+    /// Inserts several dylibs into the same Mach-O with a single read of its load
+    /// commands. `insert_dylib` handles one name per run, but re-reading the file
+    /// before every insertion doubled the I/O on large binaries.
+    func cmdInsertLoadCommandsDylib(_ target: URL, names: [String], weak: Bool = false) throws {
+        guard !names.isEmpty else {
+            return
+        }
+
+        var existing = try loadedDylibsOfMachO(target)
+
+        for name in names where !existing.contains(name) {
+            var args = [
+                name, target.path,
+                "--inplace", "--overwrite", "--no-strip-codesig", "--all-yes",
+            ]
+            if weak {
+                args.append("--weak")
+            }
+            let retCode = try Execute.rootSpawn(binary: Self.insertDylibBinaryURL.path, arguments: args, ddlog: logger)
+            guard case let .exit(code) = retCode, code == EXIT_SUCCESS else {
+                try throwCommandFailure("insert_dylib", reason: retCode)
+            }
+            existing.append(name)
+        }
+    }
+
     // MARK: - install_name_tool
 
     fileprivate static let installNameToolBinaryURL = findExecutable("install_name_tool")
@@ -304,6 +330,27 @@ extension InjectorV3 {
         let retCode = try Execute.rootSpawn(binary: Self.installNameToolBinaryURL.path, arguments: [
             "-add_rpath", name, target.path,
         ], ddlog: logger)
+        guard case let .exit(code) = retCode, code == EXIT_SUCCESS else {
+            try throwCommandFailure("install_name_tool", reason: retCode)
+        }
+    }
+
+    /// Rewrites several dylib paths with one `install_name_tool` run and one
+    /// re-signature. Doing it per plug-in rewrote the whole binary every time.
+    func cmdChangeLoadCommandsDylib(_ target: URL, changes: [(from: String, to: String)]) throws {
+        guard !changes.isEmpty else {
+            return
+        }
+
+        try cmdPseudoSign(target, force: true)
+
+        var arguments: [String] = []
+        for change in changes {
+            arguments.append(contentsOf: ["-change", change.from, change.to])
+        }
+        arguments.append(target.path)
+
+        let retCode = try Execute.rootSpawn(binary: Self.installNameToolBinaryURL.path, arguments: arguments, ddlog: logger)
         guard case let .exit(code) = retCode, code == EXIT_SUCCESS else {
             try throwCommandFailure("install_name_tool", reason: retCode)
         }
