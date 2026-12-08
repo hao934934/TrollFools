@@ -389,3 +389,7 @@
 "Dynamic Library" = "动态库";
 "Framework" = "框架";
 "Resource Bundle" = "资源包";
+
+/* Plug-in author */
+"Author" = "作者";
+"Not specified by the plug-in" = "插件未标注";

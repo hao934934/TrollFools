@@ -44,7 +44,7 @@ struct PlugInCell: View {
     var iconName: String { plugInIconName(plugIn.url) }
 
     var body: some View {
-        Toggle(isOn: $isEnabled) {
+        HStack(spacing: 12) {
             HStack(spacing: 12) {
                 if verticalSizeClass == .compact {
                     Image(systemName: iconName)
@@ -70,6 +70,24 @@ struct PlugInCell: View {
                         .lineLimit(1)
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                isEnabled.toggle()
+            }
+
+            Button {
+                isShowingDetails = true
+            } label: {
+                Image(systemName: "info.circle")
+                    .font(.body)
+                    .foregroundColor(.secondary)
+            }
+            .buttonStyle(.borderless)
+
+            Toggle("", isOn: $isEnabled)
+                .labelsHidden()
+                .accessibilityLabel(plugIn.url.lastPathComponent)
         }
         .disabled(ejectList.processingPlugIn != nil)
         .onAppear {
@@ -173,6 +191,22 @@ struct PlugInDetailView: View {
                 }
 
                 if let details = details {
+                    Section(header: Text(NSLocalizedString("Author", comment: ""))) {
+                        if let author = details.author {
+                            Text(author)
+                                .font(.subheadline)
+                        } else {
+                            Text(NSLocalizedString("Not specified by the plug-in", comment: ""))
+                                .font(.footnote)
+                                .foregroundColor(.secondary)
+                        }
+                        if let copyright = details.copyright {
+                            Text(copyright)
+                                .font(.footnote)
+                                .foregroundColor(.secondary)
+                        }
+                    }
+
                     if details.identifier != nil || details.version != nil {
                         Section(header: Text(NSLocalizedString("Package", comment: ""))) {
                             if let identifier = details.identifier {
@@ -287,6 +321,8 @@ struct PlugInDetailView: View {
             if let value = details.displayName, !value.isEmpty { lines.append("Name: \(value)") }
             if let value = details.version { lines.append("Version: \(value)") }
             if let value = details.buildVersion { lines.append("Build: \(value)") }
+            if let value = details.author { lines.append("Author: \(value)") }
+            if let value = details.copyright { lines.append("Copyright: \(value)") }
             if !details.architectures.isEmpty {
                 lines.append("Architectures: \(details.architectures.joined(separator: ", "))")
             }

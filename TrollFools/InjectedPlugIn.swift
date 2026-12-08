@@ -36,6 +36,8 @@ struct PlugInDetails {
     var displayName: String?
     var version: String?
     var buildVersion: String?
+    var author: String?
+    var copyright: String?
     var dependencies: [String] = []
 
     init(url: URL) {
@@ -74,6 +76,8 @@ enum PlugInInspector {
             details.displayName = bundle.object(forInfoDictionaryKey: "CFBundleName") as? String
             details.version = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
             details.buildVersion = bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String
+            details.author = authorFromBundle(bundle)
+            details.copyright = copyrightFromBundle(bundle)
         }
 
         let machOURL: URL
@@ -279,6 +283,8 @@ enum PlugInInspector {
                 details.identifier = plist["CFBundleIdentifier"] as? String
                 details.version = plist["CFBundleShortVersionString"] as? String
                 details.buildVersion = plist["CFBundleVersion"] as? String
+                details.author = authorFromPlist(plist)
+                details.copyright = copyrightFromPlist(plist)
             }
 
             return
@@ -286,6 +292,64 @@ enum PlugInInspector {
     }
 
     // MARK: - Helpers
+
+    /// Plug-ins are plain Mach-O files, so the only author information that can
+    /// survive packaging is whatever the build put into the embedded Info.plist.
+    /// Theos writes `Author` into `control`, not into the binary, so a tweak that
+    /// only filled in its DEBIAN control file will legitimately have nothing
+    /// here — in that case the details sheet says so instead of guessing.
+    private static let authorKeys = [
+        "Author", "AuthorName", "author", "Maintainer", "SellerName", "Vendor", "Developer",
+    ]
+
+    private static let copyrightKeys = [
+        "Copyright", "NSHumanReadableCopyright", "copyright", "CFBundleGetInfoString",
+    ]
+
+    private static func authorFromBundle(_ bundle: Bundle) -> String? {
+        for key in authorKeys {
+            if let value = bundle.object(forInfoDictionaryKey: key) as? String,
+               let cleaned = cleanedValue(value)
+            {
+                return cleaned
+            }
+        }
+        return nil
+    }
+
+    private static func copyrightFromBundle(_ bundle: Bundle) -> String? {
+        for key in copyrightKeys {
+            if let value = bundle.object(forInfoDictionaryKey: key) as? String,
+               let cleaned = cleanedValue(value)
+            {
+                return cleaned
+            }
+        }
+        return nil
+    }
+
+    private static func authorFromPlist(_ plist: [String: Any]) -> String? {
+        for key in authorKeys {
+            if let value = plist[key] as? String, let cleaned = cleanedValue(value) {
+                return cleaned
+            }
+        }
+        return nil
+    }
+
+    private static func copyrightFromPlist(_ plist: [String: Any]) -> String? {
+        for key in copyrightKeys {
+            if let value = plist[key] as? String, let cleaned = cleanedValue(value) {
+                return cleaned
+            }
+        }
+        return nil
+    }
+
+    private static func cleanedValue(_ value: String) -> String? {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
 
     private static func dylibName(in handle: FileHandle, commandOffset: UInt64, commandSize: UInt32) -> String? {
         guard let nameOffset = readUInt32(handle, at: commandOffset + 8),
