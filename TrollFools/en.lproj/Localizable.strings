@@ -322,3 +322,28 @@
 
 /* No comment provided by engineer. */
 "No pending re-injection." = "No pending re-injection.";
+
+/* Plug-in details */
+"Details" = "Details";
+"Plug-In Details" = "Plug-In Details";
+"Package" = "Package";
+"Binary" = "Binary";
+"Bundle ID" = "Bundle ID";
+"Name" = "Name";
+"Version" = "Version";
+"Build" = "Build";
+"Architectures" = "Architectures";
+"Minimum iOS" = "Minimum iOS";
+"Size" = "Size";
+"Encrypted" = "Encrypted";
+"Signed" = "Signed";
+"Yes" = "Yes";
+"No" = "No";
+"Dependencies" = "Dependencies";
+"None" = "None";
+"Reading…" = "Reading…";
+"Enabled" = "Enabled";
+"Inactive" = "Inactive";
+"Dynamic Library" = "Dynamic Library";
+"Framework" = "Framework";
+"Resource Bundle" = "Resource Bundle";

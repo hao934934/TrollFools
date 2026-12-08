@@ -364,3 +364,28 @@
 
 /* No comment provided by engineer. */
 "No pending re-injection." = "暂无待重新注入的应用";
+
+/* Plug-in details */
+"Details" = "详情";
+"Plug-In Details" = "插件详情";
+"Package" = "包信息";
+"Binary" = "二进制";
+"Bundle ID" = "包标识";
+"Name" = "名称";
+"Version" = "版本";
+"Build" = "构建号";
+"Architectures" = "架构";
+"Minimum iOS" = "最低系统";
+"Size" = "大小";
+"Encrypted" = "已加密";
+"Signed" = "已签名";
+"Yes" = "是";
+"No" = "否";
+"Dependencies" = "依赖";
+"None" = "无";
+"Reading…" = "读取中…";
+"Enabled" = "已开启";
+"Inactive" = "未开启";
+"Dynamic Library" = "动态库";
+"Framework" = "框架";
+"Resource Bundle" = "资源包";
