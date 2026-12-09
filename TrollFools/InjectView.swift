@@ -18,6 +18,8 @@ struct InjectView: View {
 
     let app: App
     let urlList: [URL]
+    /// 空字典表示全部走自动策略。
+    let hostPreferences: [String: InjectorV3.HostPreference]
 
     @State var injectResult: Result<SuccessPayload, Error>?
     @StateObject fileprivate var viewControllerHost = ViewControllerHost()
@@ -28,9 +30,14 @@ struct InjectView: View {
     @AppStorage var injectStrategy: InjectorV3.Strategy
     @AppStorage var pathStyle: InjectorV3.PathStyle
 
-    init(_ app: App, urlList: [URL]) {
+    init(
+        _ app: App,
+        urlList: [URL],
+        hostPreferences: [String: InjectorV3.HostPreference] = [:]
+    ) {
         self.app = app
         self.urlList = urlList
+        self.hostPreferences = hostPreferences
         _useWeakReference = AppStorage(wrappedValue: true, "UseWeakReference-\(app.bid)")
         _preferMainExecutable = AppStorage(wrappedValue: false, "PreferMainExecutable-\(app.bid)")
         _useFrameworkEnumerationFallback = AppStorage(wrappedValue: true, "UseFrameworkEnumerationFallback-\(app.bid)")
@@ -140,7 +147,7 @@ struct InjectView: View {
             injector.injectStrategy = injectStrategy
             injector.pathStyle = pathStyle
 
-            try injector.inject(urlList, shouldPersist: true)
+            try injector.inject(urlList, shouldPersist: true, hostPreferences: hostPreferences)
 
             // Injecting a plug-in by hand counts as turning it back on.
             let injectedNames = urlList
@@ -167,6 +174,207 @@ struct InjectView: View {
             let nsErr = NSError(domain: Constants.gErrorDomain, code: 0, userInfo: userInfo)
 
             return .failure(nsErr)
+        }
+    }
+}
+
+// MARK: - Advanced Injection
+
+/// 开启「高级注入」后多出来的一步：先问插件注到哪个二进制，再真正开始注入。
+///
+/// 关掉时这里原样转发给 `InjectView`，行为和老版本完全一致——不改变任何现有
+/// 用户的注入结果。
+struct InjectEntryView: View {
+    let app: App
+    let urlList: [URL]
+
+    init(_ app: App, urlList: [URL]) {
+        self.app = app
+        self.urlList = urlList
+    }
+
+    var body: some View {
+        if InjectorV3.advancedInjectionEnabled(for: app.bid) {
+            InjectTargetView(app, urlList: urlList)
+        } else {
+            InjectView(app, urlList: urlList)
+        }
+    }
+}
+
+struct InjectTargetView: View {
+    let app: App
+    let urlList: [URL]
+
+    @State private var hostPreferences: [String: InjectorV3.HostPreference]
+    @State private var isInjecting: Bool
+
+    private let dependencyHosts: [String]
+    private let showsProtobufLite3: Bool
+    private let showsProHost: Bool
+
+    init(_ app: App, urlList: [URL]) {
+        self.app = app
+        self.urlList = urlList
+
+        let hosts = InjectorV3.availableDependencyHostNames(in: app.url)
+        let hasLite3 = hosts.contains("ProtobufLite3.framework")
+        let hasLite = hosts.contains("ProtobufLite.framework")
+        dependencyHosts = hosts
+        showsProtobufLite3 = hasLite3
+        showsProHost = hasLite3 || hasLite
+
+        _hostPreferences = State(initialValue: Self.preferences(
+            for: urlList,
+            bid: app.bid,
+            hosts: hosts,
+            showsProHost: hasLite3 || hasLite
+        ))
+        _isInjecting = State(initialValue: Self.shouldSkipPrompt(urls: urlList, bid: app.bid))
+    }
+
+    var body: some View {
+        if isInjecting {
+            InjectView(app, urlList: urlList, hostPreferences: hostPreferences)
+        } else {
+            pickerContent
+        }
+    }
+
+    private var pickerContent: some View {
+        Form {
+            Section {
+                ForEach(urlList, id: \.path) { url in
+                    pluginRow(url)
+                }
+            } header: {
+                Text(NSLocalizedString("Plug-Ins", comment: ""))
+            } footer: {
+                Text(NSLocalizedString("Defaults to ProtobufLite. If ProtobufLite3 is present, that is selected instead. Plug-ins that do not need it stay on the main executable.", comment: ""))
+            }
+
+            Section {
+                Button {
+                    InjectorV3.saveSmartHostPreferences(hostPreferences, bid: app.bid)
+                    isInjecting = true
+                } label: {
+                    Text(NSLocalizedString("Start Injection", comment: ""))
+                        .frame(maxWidth: .infinity)
+                }
+            }
+        }
+        .navigationTitle(NSLocalizedString("Inject Into", comment: ""))
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    @ViewBuilder
+    private func pluginRow(_ url: URL) -> some View {
+        let name = url.lastPathComponent
+        if Self.allowsHostSelection(url) {
+            Picker(name, selection: preferenceBinding(for: name)) {
+                Text(InjectorV3.HostPreference.standard.localizedDescription)
+                    .tag(InjectorV3.HostPreference.standard.storageValue)
+                if showsProHost {
+                    Text(proOptionTitle)
+                        .tag(InjectorV3.HostPreference.liteFamily.storageValue)
+                }
+                ForEach(namedHosts, id: \.self) { host in
+                    Text(host).tag(InjectorV3.HostPreference.named(host).storageValue)
+                }
+            }
+        } else {
+            HStack {
+                Text(name)
+                Spacer()
+                Text(url.pathExtension.lowercased() == "bundle"
+                    ? NSLocalizedString("App Bundle", comment: "")
+                    : NSLocalizedString("Automatic", comment: ""))
+                    .foregroundColor(.secondary)
+            }
+        }
+    }
+
+    private var proOptionTitle: String {
+        showsProtobufLite3
+            ? NSLocalizedString("ProtobufLite3", comment: "")
+            : NSLocalizedString("ProtobufLite", comment: "")
+    }
+
+    private var namedHosts: [String] {
+        dependencyHosts.filter { host in
+            host != "ProtobufLite.framework" && host != "ProtobufLite3.framework"
+        }
+    }
+
+    private func preferenceBinding(for name: String) -> Binding<String> {
+        Binding(
+            get: { (hostPreferences[name] ?? defaultPreference).storageValue },
+            set: { hostPreferences[name] = InjectorV3.HostPreference(storageValue: $0) }
+        )
+    }
+
+    private var defaultPreference: InjectorV3.HostPreference {
+        showsProHost ? .liteFamily : .standard
+    }
+
+    private static func shouldSkipPrompt(urls: [URL], bid: String) -> Bool {
+        guard InjectorV3.smartInjectionEnabled(for: bid) else {
+            return false
+        }
+        let selectable = urls.filter(allowsHostSelection)
+        guard !selectable.isEmpty else {
+            return false
+        }
+        let memory = InjectorV3.smartHostPreferences(bid: bid)
+        return selectable.allSatisfy { memory[$0.lastPathComponent] != nil }
+    }
+
+    private static func preferences(
+        for urls: [URL],
+        bid: String,
+        hosts: [String],
+        showsProHost: Bool
+    ) -> [String: InjectorV3.HostPreference] {
+        let memory = InjectorV3.smartHostPreferences(bid: bid)
+        var initial = [String: InjectorV3.HostPreference]()
+        for url in urls where allowsHostSelection(url) {
+            let name = url.lastPathComponent
+            if let stored = memory[name] {
+                initial[name] = normalize(stored, hosts: hosts, showsProHost: showsProHost)
+            } else {
+                initial[name] = showsProHost ? .liteFamily : .standard
+            }
+        }
+        return initial
+    }
+
+    /// App 升级后宿主可能改名或消失，记住的选择要能自动退回可用项。
+    private static func normalize(
+        _ preference: InjectorV3.HostPreference,
+        hosts: [String],
+        showsProHost: Bool
+    ) -> InjectorV3.HostPreference {
+        let pro: InjectorV3.HostPreference = showsProHost ? .liteFamily : .standard
+        switch preference {
+        case .liteFamily:
+            return pro
+        case let .named(host) where host == "ProtobufLite.framework" || host == "ProtobufLite3.framework":
+            return pro
+        case let .named(host) where !hosts.contains(host):
+            return pro
+        case .standard:
+            return .standard
+        case let other:
+            return other
+        }
+    }
+
+    private static func allowsHostSelection(_ url: URL) -> Bool {
+        switch url.pathExtension.lowercased() {
+        case "dylib", "framework":
+            return true
+        default:
+            return false
         }
     }
 }
