@@ -16,6 +16,37 @@ private let gDateFormatter: DateFormatter = {
     return formatter
 }()
 
+struct PlugInAnnotation: Codable {
+    var alias = ""
+    var note = ""
+}
+
+final class PlugInAnnotationStore: ObservableObject {
+    static let shared = PlugInAnnotationStore()
+    @Published private(set) var revision = 0
+
+    private func key(appID: String, fileName: String) -> String {
+        let identity = appID + "\n" + fileName
+        return "PlugInAnnotation.v1." + Data(identity.utf8).base64EncodedString()
+    }
+
+    func read(appID: String, fileName: String) -> PlugInAnnotation {
+        guard let data = UserDefaults.standard.data(forKey: key(appID: appID, fileName: fileName)),
+              let value = try? JSONDecoder().decode(PlugInAnnotation.self, from: data)
+        else { return PlugInAnnotation() }
+        return value
+    }
+
+    func save(_ value: PlugInAnnotation, appID: String, fileName: String) -> Bool {
+        guard let data = try? JSONEncoder().encode(value) else { return false }
+        let storageKey = key(appID: appID, fileName: fileName)
+        UserDefaults.standard.set(data, forKey: storageKey)
+        guard UserDefaults.standard.data(forKey: storageKey) == data else { return false }
+        revision += 1
+        return true
+    }
+}
+
 struct PlugInCell: View {
     @EnvironmentObject var ejectList: EjectListModel
     @Environment(\.verticalSizeClass) var verticalSizeClass
@@ -23,6 +54,13 @@ struct PlugInCell: View {
     @Binding var quickLookExport: URL?
     @State var isEnabled: Bool = false
     @State private var isShowingDetails = false
+    @ObservedObject private var annotationStore = PlugInAnnotationStore.shared
+    private var annotation: PlugInAnnotation {
+        annotationStore.read(appID: ejectList.app.bid, fileName: plugIn.url.lastPathComponent)
+    }
+    private var displayName: String { annotation.alias.isEmpty ? plugIn.url.lastPathComponent : annotation.alias }
+    @State private var versionLabel: String?
+    @State private var versionHistory: [PlugInVersionObservation] = []
 
     let plugIn: InjectedPlugIn
 
@@ -33,7 +71,7 @@ struct PlugInCell: View {
 
     @available(iOS 15, *)
     var highlightedName: AttributedString {
-        let name = plugIn.url.lastPathComponent
+        let name = displayName
         var attributedString = AttributedString(name)
         if let range = attributedString.range(of: ejectList.filter.searchKeyword, options: [.caseInsensitive, .diacriticInsensitive]) {
             attributedString[range].foregroundColor = .accentColor
@@ -60,11 +98,30 @@ struct PlugInCell: View {
                             .font(.headline)
                             .lineLimit(2)
                     } else {
-                        Text(plugIn.url.lastPathComponent)
+                        Text(displayName)
                             .font(.headline)
                             .lineLimit(2)
                     }
+                    if !annotation.alias.isEmpty {
+                        Text(plugIn.url.lastPathComponent).font(.caption).foregroundColor(.secondary)
+                    }
+                    if !annotation.note.isEmpty {
+                        Text(annotation.note).font(.caption).foregroundColor(.secondary).lineLimit(2)
+                    }
 
+                    if let versionLabel = versionLabel {
+                        Text("版本：\(versionLabel)")
+                            .font(.subheadline)
+                            .foregroundColor(.secondary)
+                    }
+                    if !versionHistory.isEmpty {
+                        DisclosureGroup("版本记录（首次发现时间）") {
+                            ForEach(versionHistory) { record in
+                                Text("\(record.version) · \(gDateFormatter.string(from: record.observedAt))")
+                                    .font(.caption)
+                            }
+                        }
+                    }
                     Text(gDateFormatter.string(from: plugIn.createdAt))
                         .font(.subheadline)
                         .lineLimit(1)
@@ -72,9 +129,6 @@ struct PlugInCell: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
-            .onTapGesture {
-                isEnabled.toggle()
-            }
 
             Button {
                 isShowingDetails = true
@@ -92,6 +146,15 @@ struct PlugInCell: View {
         .disabled(ejectList.processingPlugIn != nil)
         .onAppear {
             isEnabled = plugIn.isEnabled
+            let url = plugIn.url
+            DispatchQueue.global(qos: .utility).async {
+                let details = PlugInInspector.inspect(url)
+                let history = PlugInVersionHistory.observe(url, details: details)
+                DispatchQueue.main.async {
+                    versionLabel = details.version
+                    versionHistory = history
+                }
+            }
         }
         .onChange(of: isEnabled) { value in
             ejectList.togglePlugIn(plugIn, isEnabled: value)
@@ -134,7 +197,7 @@ struct PlugInCell: View {
             .disabled(!isFilzaInstalled)
         }
         .sheet(isPresented: $isShowingDetails) {
-            PlugInDetailView(plugIn: plugIn)
+            PlugInDetailView(plugIn: plugIn, appID: ejectList.app.bid)
         }
     }
 
@@ -162,6 +225,11 @@ private func plugInIconName(_ url: URL) -> String {
 
 struct PlugInDetailView: View {
     let plugIn: InjectedPlugIn
+    let appID: String
+    @State private var aliasDraft = ""
+    @State private var noteDraft = ""
+    @State private var annotationMessage = ""
+    @State private var showAnnotationMessage = false
 
     @Environment(\.presentationMode) private var presentationMode
     @State private var details: PlugInDetails?
@@ -188,6 +256,23 @@ struct PlugInDetailView: View {
                         }
                     }
                     .padding(.vertical, 2)
+                }
+
+                Section(header: Text("别名与备注"), footer: Text("仅保存在本机。同一应用内同名插件更新后沿用；文件改名后需重新填写。同名文件不一定是同一插件，请确认后沿用。")) {
+                    TextField("别名（留空显示原文件名）", text: $aliasDraft)
+                    TextEditor(text: $noteDraft)
+                        .frame(minHeight: 90)
+                        .accessibilityLabel("插件备注")
+                    Button("保存别名与备注") {
+                        let value = PlugInAnnotation(alias: aliasDraft.trimmingCharacters(in: .whitespacesAndNewlines), note: noteDraft)
+                        let ok = PlugInAnnotationStore.shared.save(value, appID: appID, fileName: plugIn.url.lastPathComponent)
+                        annotationMessage = ok ? "已保存。插件更新后只要应用标识和文件名不变，就会沿用。" : "保存失败，请重试。"
+                        showAnnotationMessage = true
+                    }
+                    Button("清空编辑内容（保存后生效）") {
+                        aliasDraft = ""
+                        noteDraft = ""
+                    }
                 }
 
                 if let details = details {
@@ -291,7 +376,15 @@ struct PlugInDetailView: View {
             }
         }
         .navigationViewStyle(StackNavigationViewStyle())
-        .onAppear(perform: load)
+        .onAppear {
+            let value = PlugInAnnotationStore.shared.read(appID: appID, fileName: plugIn.url.lastPathComponent)
+            aliasDraft = value.alias
+            noteDraft = value.note
+            load()
+        }
+        .alert(isPresented: $showAnnotationMessage) {
+            Alert(title: Text("别名与备注"), message: Text(annotationMessage), dismissButton: .default(Text("好")))
+        }
     }
 
     private var summaryLine: String {
