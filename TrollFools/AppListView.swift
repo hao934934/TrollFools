@@ -465,6 +465,7 @@ struct AppListView: View {
     }
 
     /// Trailing swipe actions: pin sits closest to the edge, the preset-host shortcut behind it.
+    @available(iOS 15, *)
     @ViewBuilder
     func rowSwipeActions(_ app: App) -> some View {
         if !appList.isSelectorMode && !app.isAdvertisement {
