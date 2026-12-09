@@ -16,12 +16,14 @@ struct SettingsView: View {
         _preferMainExecutable = AppStorage(wrappedValue: false, "PreferMainExecutable-\(app.bid)")
         _useFrameworkEnumerationFallback = AppStorage(wrappedValue: true, "UseFrameworkEnumerationFallback-\(app.bid)")
         _injectStrategy = AppStorage(wrappedValue: .lexicographic, "InjectStrategy-\(app.bid)")
+        _pathStyle = AppStorage(wrappedValue: .executablePath, "PathStyle-\(app.bid)")
     }
 
     @AppStorage var useWeakReference: Bool
     @AppStorage var preferMainExecutable: Bool
     @AppStorage var useFrameworkEnumerationFallback: Bool
     @AppStorage var injectStrategy: InjectorV3.Strategy
+    @AppStorage var pathStyle: InjectorV3.PathStyle
 
     @StateObject var viewControllerHost = ViewControllerHost()
 
@@ -54,6 +56,16 @@ struct SettingsView: View {
                     Toggle(NSLocalizedString("Use Weak Reference", comment: ""), isOn: $useWeakReference)
                 } footer: {
                     paddedHeaderFooterText(NSLocalizedString("Controls whether the app crashes when the plug-in cannot be found. Keeping this on can reduce unexpected crashes in some scenarios, but the plug-in will not work in those cases.", comment: ""))
+                }
+
+                Section {
+                    Picker(NSLocalizedString("Plug-in Path Style", comment: ""), selection: $pathStyle) {
+                        ForEach(InjectorV3.PathStyle.allCases, id: \.self) { style in
+                            Text(style.localizedDescription).tag(style)
+                        }
+                    }
+                } footer: {
+                    paddedHeaderFooterText(NSLocalizedString("How the plug-in path is written into the app. Both point at the same file, but a few apps only accept one of them. If a plug-in is injected yet never loads, try the other option.", comment: ""))
                 }
             }
             .navigationTitle(NSLocalizedString("Advanced Settings", comment: ""))
