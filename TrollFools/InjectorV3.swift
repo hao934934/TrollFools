@@ -36,6 +36,8 @@ final class InjectorV3 {
     var preferMainExecutable: Bool = false
     var useFrameworkEnumerationFallback: Bool = true
     var injectStrategy: Strategy = .lexicographic
+    /// 写入 load command 的插件路径写法，默认 `@executable_path/Frameworks`。
+    var pathStyle: PathStyle = .executablePath
     var didUseMachOEnumerationFallback: Bool = false
 
     let logger: DDLog

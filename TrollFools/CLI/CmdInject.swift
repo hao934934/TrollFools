@@ -26,6 +26,9 @@ struct CmdInject: ParsableCommand {
     @Flag(name: [.customLong("weak")], help: "Use weak reference.")
     var weakReference: Bool = false
 
+    @Option(name: [.customLong("path-style")], help: "How the plug-in path is written: executable-path (default) or rpath.")
+    var pathStyle: String = InjectorV3.PathStyle.executablePath.rawValue
+
     func run() throws {
         guard let app = LSApplicationProxy(forIdentifier: bundleIdentifier),
               let appID = app.applicationIdentifier(),
@@ -37,6 +40,11 @@ struct CmdInject: ParsableCommand {
             guard FileManager.default.fileExists(atPath: $0) else {
                 throw ArgumentParser.ValidationError("This plugin does not exist: \($0)")
             }
+        }
+        guard let pathStyle = InjectorV3.PathStyle(rawValue: pathStyle) else {
+            throw ArgumentParser.ValidationError(
+                "Unknown path style: \(pathStyle). Use executable-path or rpath."
+            )
         }
         let pluginURLs = pluginPaths.compactMap { URL(fileURLWithPath: $0) }
         let injector = try InjectorV3(bundleURL, loggerType: .os)
@@ -52,6 +60,7 @@ struct CmdInject: ParsableCommand {
         }
         injector.useWeakReference = weakReference
         injector.injectStrategy = fastInjection ? .fast : .lexicographic
+        injector.pathStyle = pathStyle
         try injector.inject(pluginURLs, shouldPersist: false)
     }
 }
