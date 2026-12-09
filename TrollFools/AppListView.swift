@@ -210,6 +210,9 @@ struct AppListView: View {
             .onReceive(searchViewModel.$searchScopeIndex) {
                 appList.activeScope = Scope(rawValue: $0) ?? .all
             }
+            .introspect(.list, on: .iOS(.v14, .v15, .v16, .v17, .v18)) { scrollView in
+                searchViewModel.attachRowlessSwipe(to: scrollView)
+            }
             .introspect(.viewController, on: .iOS(.v14, .v15, .v16, .v17, .v18)) { viewController in
                 viewController.navigationItem.hidesSearchBarWhenScrolling = true
                 if searchViewModel.searchController == nil {

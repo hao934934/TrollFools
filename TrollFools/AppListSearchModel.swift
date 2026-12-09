@@ -15,6 +15,8 @@ final class AppListSearchModel: NSObject, ObservableObject {
     weak var searchController: UISearchController?
     weak var forwardSearchBarDelegate: (any UISearchBarDelegate)?
     weak var attachedSearchBar: UISearchBar?
+    weak var attachedScrollView: UIScrollView?
+    private var rowlessSwipeAttached = false
 }
 
 extension AppListSearchModel: UISearchBarDelegate, UISearchResultsUpdating {
@@ -98,6 +100,43 @@ extension AppListSearchModel: UIGestureRecognizerDelegate {
         shouldRecognizeSimultaneouslyWith _: UIGestureRecognizer
     ) -> Bool {
         false
+    }
+
+    /// Attaches the same horizontal swipe to the list itself, but only lets it start on empty
+    /// space — section gaps, the blank area above the pinned group, the footer.
+    ///
+    /// Starting on a row is rejected so the row's own trailing swipe actions keep working.
+    func attachRowlessSwipe(to scrollView: UIScrollView) {
+        guard !rowlessSwipeAttached else { return }
+        rowlessSwipeAttached = true
+        attachedScrollView = scrollView
+
+        for direction in [UISwipeGestureRecognizer.Direction.left, .right] {
+            let gesture = UISwipeGestureRecognizer(target: self, action: #selector(handleScopeSwipe(_:)))
+            gesture.direction = direction
+            gesture.cancelsTouchesInView = false
+            gesture.delegate = self
+            scrollView.addGestureRecognizer(gesture)
+        }
+    }
+
+    func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
+        guard let scrollView = attachedScrollView,
+              let touchedView = gesture.view as? UIScrollView,
+              touchedView === scrollView
+        else {
+            return true
+        }
+
+        let point = gesture.location(in: scrollView)
+
+        if let tableView = scrollView as? UITableView {
+            return tableView.indexPathForRow(at: point) == nil
+        }
+        if let collectionView = scrollView as? UICollectionView {
+            return collectionView.indexPathForItem(at: point) == nil
+        }
+        return true
     }
 
     @objc private func handleScopeSwipe(_ gesture: UISwipeGestureRecognizer) {
