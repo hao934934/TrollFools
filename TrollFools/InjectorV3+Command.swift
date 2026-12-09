@@ -427,6 +427,10 @@ extension InjectorV3 {
     /// Removes several dylib commands from one Mach-O, reading its load commands
     /// once. `optool` still rewrites the file per path, but the parse is no longer
     /// repeated for every plug-in.
+    ///
+    /// A path written as `@rpath/...` and the same file written as
+    /// `@executable_path/Frameworks/...` are matched as one, so ejecting still
+    /// works after the path style was switched between inject and eject.
     func cmdRemoveLoadCommandsDylib(_ target: URL, names: [String]) throws {
         guard !names.isEmpty else {
             return
@@ -434,14 +438,29 @@ extension InjectorV3 {
 
         var existing = try loadedDylibsOfMachO(target)
 
-        for name in names where existing.contains(name) {
-            let retCode = try Execute.rootSpawn(binary: Self.optoolBinaryURL.path, arguments: [
-                "uninstall", "-p", name, "-t", target.path,
-            ], ddlog: logger)
-            guard case let .exit(code) = retCode, code == EXIT_SUCCESS else {
-                try throwCommandFailure("optool", reason: retCode)
+        for name in names {
+            let relative = InjectorV3.relativeLoadPath(of: name)
+            let victims = existing.filter { dylib in
+                if dylib == name { return true }
+                // Only consider entries that actually live in the app's Frameworks,
+                // never a system library that happens to share a file name.
+                guard dylib.hasPrefix("@rpath/") || dylib.hasPrefix("@executable_path/")
+                    || dylib.contains("/Frameworks/")
+                else {
+                    return false
+                }
+                return InjectorV3.relativeLoadPath(of: dylib) == relative
             }
-            existing.remove(name)
+
+            for victim in victims {
+                let retCode = try Execute.rootSpawn(binary: Self.optoolBinaryURL.path, arguments: [
+                    "uninstall", "-p", victim, "-t", target.path,
+                ], ddlog: logger)
+                guard case let .exit(code) = retCode, code == EXIT_SUCCESS else {
+                    try throwCommandFailure("optool", reason: retCode)
+                }
+                existing.remove(victim)
+            }
         }
     }
 
