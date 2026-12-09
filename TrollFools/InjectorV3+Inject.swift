@@ -25,6 +25,34 @@ extension InjectorV3 {
         }
     }
 
+    /// 插件路径有两种写法，指向的是同一个文件，但少数 App 或会校验注入路径的
+    /// 插件只认其中一种。
+    ///
+    /// - `executablePath`: `@executable_path/Frameworks/Foo.dylib`，起点写死为
+    ///   主程序所在目录，不依赖运行期的 rpath 搜索，也不需要往目标二进制里加
+    ///   `LC_RPATH`。
+    /// - `rpath`: `@rpath/Foo.dylib`，要求目标二进制里已经有指向 `Frameworks`
+    ///   的 rpath，缺的时候会被自动补上。
+    enum PathStyle: String, CaseIterable {
+        case executablePath = "executable-path"
+        case rpath
+
+        var localizedDescription: String {
+            switch self {
+            case .executablePath: return "@executable_path/Frameworks"
+            case .rpath: return "@rpath"
+            }
+        }
+
+        /// 该写法在 load command 里的前缀。
+        var prefix: String {
+            switch self {
+            case .executablePath: return "@executable_path/Frameworks/"
+            case .rpath: return "@rpath/"
+            }
+        }
+    }
+
     // MARK: - Instance Methods
 
     func inject(_ assetURLs: [URL], shouldPersist: Bool) throws {
@@ -182,40 +210,94 @@ extension InjectorV3 {
     // MARK: - Load Commands
 
     func loadCommandNameOfAsset(_ assetURL: URL) throws -> String {
-        var name = "@rpath/"
+        var relative: String
 
         if checkIsBundle(assetURL) {
             precondition(assetURL.pathExtension == "framework", "Invalid framework: \(assetURL.path)")
             let machO = try locateExecutableInBundle(assetURL)
-            name += machO.pathComponents.suffix(2).joined(separator: "/") // @rpath/XXX.framework/XXX
-            precondition(name.contains(".framework/"), "Invalid framework name: \(name)")
+            relative = machO.pathComponents.suffix(2).joined(separator: "/") // XXX.framework/XXX
+            precondition(relative.contains(".framework/"), "Invalid framework name: \(relative)")
         } else {
             precondition(assetURL.pathExtension == "dylib", "Invalid dylib: \(assetURL.path)")
-            name += assetURL.lastPathComponent
-            precondition(name.hasSuffix(".dylib"), "Invalid dylib name: \(name)") // @rpath/XXX.dylib
+            relative = assetURL.lastPathComponent // XXX.dylib
+            precondition(relative.hasSuffix(".dylib"), "Invalid dylib name: \(relative)")
         }
 
-        return name
+        return pathStyle.prefix + relative
+    }
+
+    /// 把两种写法、以及历史遗留的绝对路径，统一归一成 `Frameworks/` 之后的部分，
+    /// 以便判断「这两条 load command 指向的是不是同一个插件」。
+    static func relativeLoadPath(of name: String) -> String {
+        if name.hasPrefix("@rpath/") {
+            return String(name.dropFirst("@rpath/".count))
+        }
+        if name.hasPrefix("@executable_path/Frameworks/") {
+            return String(name.dropFirst("@executable_path/Frameworks/".count))
+        }
+        if let range = name.range(of: "/Frameworks/", options: .backwards) {
+            return String(name[range.upperBound...])
+        }
+        return (name as NSString).lastPathComponent
     }
 
     /// 把同一批插件一次写进一个 Mach-O。
     ///
     /// 旧实现是「每个插件各插一次 rpath、各读一遍 load commands、各跑一次
     /// install_name_tool」：一个二进制要被完整重写 2N 次，插件越多越慢。
-    /// 现在 dylib 命令由 `insert_dylib` 逐个插入（工具限制），rpath 与路径
-    /// 改写合并成一次 install_name_tool，省掉一次全量重写和一次重签。
+    /// 现在 dylib 命令由 `insert_dylib` 逐个插入（工具限制），路径统一与 rpath
+    /// 补齐各合并成一次 install_name_tool，省掉多次全量重写和重签。
     fileprivate func insertLoadCommandsOfAssets(_ assetURLs: [URL], to target: URL) throws {
         let names = try assetURLs.map { try loadCommandNameOfAsset($0) }
         guard !names.isEmpty else {
             return
         }
 
-        // `insert_dylib` only takes one name per run, so the insertions themselves
-        // stay per-asset. Everything else — adding the runtime path and rewriting
-        // the already-loaded paths — goes into a single `install_name_tool` call,
-        // which saves one full rewrite plus one re-signature of the target.
-        try cmdInsertLoadCommandsDylib(target, names: names, weak: useWeakReference)
-        try cmdApplyLoadCommandEdits(target, names: names, runtimePath: "@executable_path/Frameworks")
+        // 同一个插件可能在上一次注入时用了另一种写法。先把已加载的旧写法改成本次
+        // 选择的写法，否则这一轮会再插一条指向同一文件的新命令，二进制里留两份。
+        try unifyLoadCommandPaths(of: names, in: target)
+
+        let loaded = (try? loadedDylibsOfMachO(target)) ?? []
+        let missing = names.filter { !loaded.contains($0) }
+        if !missing.isEmpty {
+            try cmdInsertLoadCommandsDylib(target, names: missing, weak: useWeakReference)
+        }
+
+        // `@executable_path/...` 自带起点，不需要运行期搜索路径；`@rpath/...`
+        // 依赖目标里指向 Frameworks 的 rpath，缺了就补一条。
+        if pathStyle == .rpath {
+            try cmdApplyLoadCommandEdits(target, names: [], runtimePath: "@executable_path/Frameworks")
+        }
+    }
+
+    /// Rewrites already-loaded paths that point at the same plug-in but use the
+    /// other prefix, so switching the path style does not leave duplicates behind.
+    fileprivate func unifyLoadCommandPaths(of names: [String], in target: URL) throws {
+        let loaded = (try? loadedDylibsOfMachO(target)) ?? []
+        var changes: [(from: String, to: String)] = []
+
+        for name in names {
+            let relative = Self.relativeLoadPath(of: name)
+            for dylib in loaded where dylib != name {
+                // Never touch a system library that merely shares the file name.
+                guard dylib.hasPrefix("@rpath/") || dylib.hasPrefix("@executable_path/")
+                    || dylib.contains("/Frameworks/")
+                else {
+                    continue
+                }
+                guard Self.relativeLoadPath(of: dylib) == relative else {
+                    continue
+                }
+                changes.append((from: dylib, to: name))
+            }
+        }
+
+        guard !changes.isEmpty else {
+            return
+        }
+
+        DDLogInfo("Normalizing injected paths: \(changes.map { "\($0.from) -> \($0.to)" })", ddlog: logger)
+        try cmdChangeLoadCommandsDylib(target, changes: changes)
     }
 
     // MARK: - Injected Target Manifest
