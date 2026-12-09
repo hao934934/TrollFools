@@ -553,6 +553,10 @@ struct AppListView: View {
         searchController.searchBar.autocapitalizationType = .none
         searchController.searchBar.autocorrectionType = .no
 
+        // The scope bar is laid out lazily; nudge it and attach the swipe gestures afterwards.
+        searchController.searchBar.layoutIfNeeded()
+        searchViewModel.attachScopeSwipeGestures(to: searchController.searchBar)
+
         reloadSearchBarPlaceholder(searchController.searchBar, scope: appList.activeScope)
     }
 

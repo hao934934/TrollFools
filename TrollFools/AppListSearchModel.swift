@@ -14,6 +14,7 @@ final class AppListSearchModel: NSObject, ObservableObject {
 
     weak var searchController: UISearchController?
     weak var forwardSearchBarDelegate: (any UISearchBarDelegate)?
+    weak var attachedSearchBar: UISearchBar?
 }
 
 extension AppListSearchModel: UISearchBarDelegate, UISearchResultsUpdating {
@@ -64,5 +65,66 @@ extension AppListSearchModel: UISearchBarDelegate, UISearchResultsUpdating {
     func searchBar(_ searchBar: UISearchBar, selectedScopeButtonIndexDidChange selectedScope: Int) {
         searchScopeIndex = selectedScope
         forwardSearchBarDelegate?.searchBar?(searchBar, selectedScopeButtonIndexDidChange: selectedScope)
+    }
+}
+
+// MARK: - Scope Bar Swipe
+
+extension AppListSearchModel: UIGestureRecognizerDelegate {
+    /// The system scope bar only reacts to taps on a segment. Attaching swipe gestures to the
+    /// segmented control itself makes the whole strip draggable, padding and dividers included.
+    ///
+    /// Gestures are only attached once the control exists; if UIKit has not built it yet the
+    /// call is a no-op rather than falling back to the whole search bar, which would swallow
+    /// horizontal drags inside the text field.
+    func attachScopeSwipeGestures(to searchBar: UISearchBar) {
+        attachedSearchBar = searchBar
+
+        guard let control = Self.segmentedControl(in: searchBar) else { return }
+        let hasSwipe = control.gestureRecognizers?.contains { $0 is UISwipeGestureRecognizer } ?? false
+        guard !hasSwipe else { return }
+
+        for direction in [UISwipeGestureRecognizer.Direction.left, .right] {
+            let gesture = UISwipeGestureRecognizer(target: self, action: #selector(handleScopeSwipe(_:)))
+            gesture.direction = direction
+            gesture.cancelsTouchesInView = false
+            gesture.delegate = self
+            control.addGestureRecognizer(gesture)
+        }
+    }
+
+    func gestureRecognizer(
+        _: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith _: UIGestureRecognizer
+    ) -> Bool {
+        false
+    }
+
+    @objc private func handleScopeSwipe(_ gesture: UISwipeGestureRecognizer) {
+        guard let searchBar = attachedSearchBar ?? searchController?.searchBar,
+              let titles = searchBar.scopeButtonTitles, titles.count > 1
+        else {
+            return
+        }
+
+        let delta = gesture.direction == .left ? 1 : -1
+        let next = min(max(searchBar.selectedScopeButtonIndex + delta, 0), titles.count - 1)
+        guard next != searchBar.selectedScopeButtonIndex else { return }
+
+        searchBar.selectedScopeButtonIndex = next
+        searchScopeIndex = next
+        UISelectionFeedbackGenerator().selectionChanged()
+    }
+
+    private static func segmentedControl(in view: UIView) -> UISegmentedControl? {
+        if let control = view as? UISegmentedControl {
+            return control
+        }
+        for subview in view.subviews {
+            if let found = segmentedControl(in: subview) {
+                return found
+            }
+        }
+        return nil
     }
 }
