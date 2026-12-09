@@ -21,6 +21,44 @@ struct InjectedPlugIn: Equatable, Identifiable, Hashable {
     }
 }
 
+// MARK: - Version observations (read-only; never changes a plug-in)
+
+struct PlugInVersionObservation: Codable, Identifiable {
+    var id: UUID = UUID()
+    let version: String
+    let build: String?
+    let observedAt: Date
+}
+
+enum PlugInVersionHistory {
+    private static let storageKey = "PlugInVersionObservations.v1"
+    private static let lock = NSLock()
+
+    static func observe(_ url: URL, details: PlugInDetails) -> [PlugInVersionObservation] {
+        guard let version = details.version, !version.isEmpty else { return [] }
+        lock.lock()
+        defer { lock.unlock() }
+        let defaults = UserDefaults.standard
+        var records: [String: [PlugInVersionObservation]] = [:]
+        if let data = defaults.data(forKey: storageKey) {
+            // Preserve unreadable data instead of silently erasing it.
+            guard let decoded = try? JSONDecoder().decode([String: [PlugInVersionObservation]].self, from: data) else { return [] }
+            records = decoded
+        }
+        let host = url.deletingLastPathComponent().path
+        let identity = details.identifier ?? url.lastPathComponent
+        let key = host + "|" + identity
+        var history = records[key] ?? []
+        if history.first?.version != version || history.first?.build != details.buildVersion {
+            history.insert(PlugInVersionObservation(version: version, build: details.buildVersion, observedAt: Date()), at: 0)
+            history = Array(history.prefix(30))
+            records[key] = history
+            if let encoded = try? JSONEncoder().encode(records) { defaults.set(encoded, forKey: storageKey) }
+        }
+        return history
+    }
+}
+
 // MARK: - Metadata
 
 struct PlugInDetails {
