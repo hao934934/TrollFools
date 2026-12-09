@@ -397,3 +397,19 @@
 /* 插件路径写法 */
 "Plug-in Path Style" = "插件路径写法";
 "How the plug-in path is written into the app. Both point at the same file, but a few apps only accept one of them. If a plug-in is injected yet never loads, try the other option." = "决定插件路径以哪种形式写入 App。两者指向同一个文件，但个别 App 只认其中一种；若插件已注入却不加载，换另一种试试。";
+
+/* 高级注入 */
+"Advanced Injection" = "高级注入";
+"Smart Mode" = "智能模式";
+"When enabled, plug-ins default to ProtobufLite. If ProtobufLite3 is present, they default to that instead. Plug-ins that do not need it stay on the main executable. Smart Mode reuses each plug-in’s first choice next time without asking." = "开启后，插件默认注入 ProtobufLite；若存在 ProtobufLite3，则改为它。不需要它的插件仍留在主程序。智能模式会沿用每个插件上次的选择，下次不再询问。";
+"Inject Into" = "注入到";
+"Start Injection" = "开始注入";
+"Defaults to ProtobufLite. If ProtobufLite3 is present, that is selected instead. Plug-ins that do not need it stay on the main executable." = "默认注入 ProtobufLite；若存在 ProtobufLite3，则改为它。不需要它的插件仍留在主程序。";
+"App Bundle" = "App 资源包";
+"Automatic" = "自动";
+"Default Strategy" = "默认策略";
+"ProtobufLite3" = "ProtobufLite3";
+"ProtobufLite" = "ProtobufLite";
+"Unable to locate ProtobufLite." = "找不到 ProtobufLite。";
+"Unable to locate injection host: %@" = "找不到注入宿主：%@";
+"The selected host “%@” is encrypted and cannot be used." = "所选的宿主“%@”已加密，无法使用。";
