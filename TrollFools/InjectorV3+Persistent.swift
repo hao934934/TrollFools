@@ -29,10 +29,92 @@ extension InjectorV3 {
     }
 
     func desist(_ assetURLs: [URL]) {
-        for filteredURL in filteredURLs(assetURLs) {
+        let filtered = filteredURLs(assetURLs)
+        for filteredURL in filtered {
             let destURL = persistentPlugInsDirectoryURL.appendingPathComponent(filteredURL.lastPathComponent)
             try? cmdRemove(destURL, recursively: checkIsDirectory(destURL))
         }
+        // 卸载后不能留着宿主记录，否则下次重装同名插件会静默沿用旧宿主。
+        removeStoredHostPreferences(forAssetNames: filtered.map(\.lastPathComponent))
+    }
+
+    // MARK: - Injection Hosts
+
+    fileprivate static let hostPreferencesFileName = ".inject-hosts.json"
+
+    /// 记录「这个插件上次写进了哪个二进制」。
+    ///
+    /// 自动策略下宿主由扫描结果决定，重装同一版本 App 后通常仍然是同一个；但用户
+    /// 手动指定过宿主时，App 更新后重注必须回到同一个地方，否则插件会「装上了却不
+    /// 生效」，而界面不再询问，用户也无从修正。
+    static func storedHostPreferences(bid: String) -> [String: HostPreference] {
+        let url = persistentPlugInsRootURL
+            .appendingPathComponent(bid, isDirectory: true)
+            .appendingPathComponent(hostPreferencesFileName)
+        return decodeHostPreferences(at: url)
+    }
+
+    func storedHostPreferences(forAssetNames names: [String]) -> [String: HostPreference] {
+        let stored = Self.storedHostPreferences(bid: appID)
+        var result = [String: HostPreference]()
+        for name in names {
+            if let preference = stored[name] {
+                result[name] = preference
+            }
+        }
+        return result
+    }
+
+    func persistHostPreferences(_ preferences: [String: HostPreference]) {
+        guard !preferences.isEmpty else {
+            return
+        }
+
+        var merged = Self.storedHostPreferences(bid: appID)
+        for (name, preference) in preferences {
+            merged[name] = preference
+        }
+        writeHostPreferences(merged)
+    }
+
+    func removeStoredHostPreferences(forAssetNames names: [String]) {
+        guard !names.isEmpty else {
+            return
+        }
+
+        var merged = Self.storedHostPreferences(bid: appID)
+        var changed = false
+        for name in names where merged.removeValue(forKey: name) != nil {
+            changed = true
+        }
+        guard changed else {
+            return
+        }
+        writeHostPreferences(merged)
+    }
+
+    fileprivate func writeHostPreferences(_ preferences: [String: HostPreference]) {
+        let url = persistentPlugInsDirectoryURL.appendingPathComponent(Self.hostPreferencesFileName)
+        if preferences.isEmpty {
+            try? FileManager.default.removeItem(at: url)
+            return
+        }
+
+        let payload = Dictionary(uniqueKeysWithValues: preferences.map { ($0.key, $0.value.storageValue) })
+        guard let data = try? JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted, .sortedKeys]) else {
+            return
+        }
+        try? data.write(to: url, options: .atomic)
+        try? cmdChangeOwner(url, owner: 501, groupOwner: 501, recursively: false)
+    }
+
+    fileprivate static func decodeHostPreferences(at url: URL) -> [String: HostPreference] {
+        guard let data = try? Data(contentsOf: url),
+              let payload = try? JSONSerialization.jsonObject(with: data) as? [String: String]
+        else {
+            return [:]
+        }
+        return Dictionary(uniqueKeysWithValues: payload.map { ($0.key, HostPreference(storageValue: $0.value)) })
     }
 
     func persistedAssetURLs(bid: String) -> [URL] {

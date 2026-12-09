@@ -29,6 +29,9 @@ struct CmdInject: ParsableCommand {
     @Option(name: [.customLong("path-style")], help: "How the plug-in path is written: executable-path (default) or rpath.")
     var pathStyle: String = InjectorV3.PathStyle.executablePath.rawValue
 
+    @Option(name: [.customLong("host")], help: "Where the plug-in is written: standard (default), lite, or a framework/dylib name under Frameworks.")
+    var host: String = InjectorV3.HostPreference.standardStorageValue
+
     func run() throws {
         guard let app = LSApplicationProxy(forIdentifier: bundleIdentifier),
               let appID = app.applicationIdentifier(),
@@ -46,6 +49,15 @@ struct CmdInject: ParsableCommand {
                 "Unknown path style: \(pathStyle). Use executable-path or rpath."
             )
         }
+        let hostPreference: InjectorV3.HostPreference
+        switch host {
+        case InjectorV3.HostPreference.standardStorageValue:
+            hostPreference = .standard
+        case InjectorV3.HostPreference.liteFamilyStorageValue:
+            hostPreference = .liteFamily
+        default:
+            hostPreference = .named(host)
+        }
         let pluginURLs = pluginPaths.compactMap { URL(fileURLWithPath: $0) }
         let injector = try InjectorV3(bundleURL, loggerType: .os)
         if injector.appID.isEmpty {
@@ -61,6 +73,10 @@ struct CmdInject: ParsableCommand {
         injector.useWeakReference = weakReference
         injector.injectStrategy = fastInjection ? .fast : .lexicographic
         injector.pathStyle = pathStyle
-        try injector.inject(pluginURLs, shouldPersist: false)
+        let hostPreferences = Dictionary(
+            pluginURLs.map { ($0.lastPathComponent, hostPreference) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        try injector.inject(pluginURLs, shouldPersist: false, hostPreferences: hostPreferences)
     }
 }

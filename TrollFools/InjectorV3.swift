@@ -40,6 +40,53 @@ final class InjectorV3 {
     var pathStyle: PathStyle = .executablePath
     var didUseMachOEnumerationFallback: Bool = false
 
+    // MARK: - Advanced Injection
+
+    static func advancedInjectionStorageKey(for bid: String) -> String {
+        "AdvancedInjection-\(bid)"
+    }
+
+    /// 开关本身只是「注入前先问一句注到哪个二进制」，关掉就和原来完全一样。
+    static func advancedInjectionEnabled(for bid: String) -> Bool {
+        UserDefaults.standard.bool(forKey: advancedInjectionStorageKey(for: bid))
+    }
+
+    static func smartInjectionStorageKey(for bid: String) -> String {
+        "SmartInjection-\(bid)"
+    }
+
+    /// 默认开启：每个插件的宿主选过一次就不再问。
+    static func smartInjectionEnabled(for bid: String) -> Bool {
+        let key = smartInjectionStorageKey(for: bid)
+        if UserDefaults.standard.object(forKey: key) == nil {
+            return true
+        }
+        return UserDefaults.standard.bool(forKey: key)
+    }
+
+    static func smartHostStorageKey(for bid: String) -> String {
+        "SmartInjectHosts-\(bid)"
+    }
+
+    static func smartHostPreferences(bid: String) -> [String: HostPreference] {
+        guard let payload = UserDefaults.standard.dictionary(forKey: smartHostStorageKey(for: bid)) as? [String: String] else {
+            return [:]
+        }
+        return Dictionary(uniqueKeysWithValues: payload.map { ($0.key, HostPreference(storageValue: $0.value)) })
+    }
+
+    static func saveSmartHostPreferences(_ preferences: [String: HostPreference], bid: String) {
+        guard !preferences.isEmpty else {
+            return
+        }
+        var merged = smartHostPreferences(bid: bid)
+        for (name, preference) in preferences {
+            merged[name] = preference
+        }
+        let payload = Dictionary(uniqueKeysWithValues: merged.map { ($0.key, $0.value.storageValue) })
+        UserDefaults.standard.set(payload, forKey: smartHostStorageKey(for: bid))
+    }
+
     let logger: DDLog
     let loggerType: LoggerType
 
