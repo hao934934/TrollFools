@@ -8,72 +8,6 @@
 import CocoaLumberjackSwift
 import Foundation
 
-// MARK: - Injection Target Overrides
-
-/// Per-app plug-in → Mach-O overrides, the equivalent of injectipa's
-/// `-j /path/plugin.dylib:SomeFramework` advanced injection.
-///
-/// Some plug-ins only work when their load command lands in one specific
-/// framework (e.g. a tweak that hooks a symbol living in `ProtobufLite.framework`);
-/// injecting into the main executable or whatever TrollFools picks automatically
-/// leaves them silently inactive. The choice is stored as a bundle-relative path,
-/// so it survives an app update: `Frameworks/X.framework/X` keeps pointing at the
-/// same place in the freshly installed bundle.
-final class InjectionTargetStore {
-    static let shared = InjectionTargetStore()
-
-    private let defaultsKey = "InjectionTargetsByApp"
-    private let defaults = UserDefaults.standard
-
-    private func load() -> [String: [String: String]] {
-        guard let data = defaults.data(forKey: defaultsKey),
-              let object = try? JSONDecoder().decode([String: [String: String]].self, from: data)
-        else {
-            return [:]
-        }
-        return object
-    }
-
-    private func save(_ object: [String: [String: String]]) {
-        guard let data = try? JSONEncoder().encode(object) else { return }
-        defaults.set(data, forKey: defaultsKey)
-    }
-
-    func relativePaths(bid: String) -> [String: String] {
-        guard !bid.isEmpty else { return [:] }
-        return load()[bid] ?? [:]
-    }
-
-    func relativePath(bid: String, plugInName: String) -> String? {
-        relativePaths(bid: bid)[plugInName]
-    }
-
-    func setRelativePath(_ path: String?, bid: String, plugInName: String) {
-        guard !bid.isEmpty, !plugInName.isEmpty else { return }
-
-        var all = load()
-        var perApp = all[bid] ?? [:]
-
-        if let path, !path.isEmpty {
-            perApp[plugInName] = path
-        } else {
-            perApp.removeValue(forKey: plugInName)
-        }
-
-        if perApp.isEmpty {
-            all.removeValue(forKey: bid)
-        } else {
-            all[bid] = perApp
-        }
-        save(all)
-    }
-
-    func displayName(bid: String, plugInName: String) -> String? {
-        guard let path = relativePath(bid: bid, plugInName: plugInName) else { return nil }
-        return (path as NSString).lastPathComponent
-    }
-}
-
 extension InjectorV3 {
     enum Strategy: String, CaseIterable {
         case lexicographic
@@ -152,15 +86,14 @@ extension InjectorV3 {
         let substrateFwkURL = try prepareSubstrate()
         lap("substrate")
 
-        let targetGroups = resolveInjectionTargets(for: assetURLs)
+        let targetMachOs = try locateAvailableMachOs()
         lap("locate-targets")
-        guard !targetGroups.isEmpty else {
+        guard !targetMachOs.isEmpty else {
             DDLogError("All Mach-Os are protected", ddlog: logger)
 
             throw Error.generic(NSLocalizedString("No eligible framework found.\n\nIt is usually not a bug with TrollFools itself, but rather with the target app. You may re-install that from App Store. You can’t use TrollFools with apps installed via “Asspp” or tweaks like “NoAppThinning”.", comment: ""))
         }
 
-        let targetMachOs = targetGroups.map { $0.target }
         DDLogInfo("Best matched Mach-Os (\(targetMachOs.count)): \(targetMachOs.map { $0.lastPathComponent })", ddlog: logger)
 
         let resourceURLs: [URL] = [substrateFwkURL] + assetURLs
@@ -169,15 +102,15 @@ extension InjectorV3 {
 
         var preparedTargets: [URL] = []
         do {
-            for group in targetGroups {
-                try makeAlternate(group.target)
-                preparedTargets.append(group.target)
+            for targetMachO in targetMachOs {
+                try makeAlternate(targetMachO)
+                preparedTargets.append(targetMachO)
                 lap("backup")
 
-                try insertLoadCommandsOfAssets(group.assets, to: group.target)
+                try insertLoadCommandsOfAssets(assetURLs, to: targetMachO)
                 lap("patch-load-commands")
 
-                try applyCoreTrustBypass(group.target)
+                try applyCoreTrustBypass(targetMachO)
                 lap("re-sign")
             }
         } catch {
@@ -353,67 +286,6 @@ extension InjectorV3 {
     }
 
     // MARK: - Path Finder
-
-    /// Groups plug-ins by the Mach-O they should be written into.
-    ///
-    /// A plug-in with an explicit target from `InjectionTargetStore` goes to that
-    /// binary; everything else keeps the automatic choice. Grouping matters: the
-    /// point of batching is to patch one binary once, so two plug-ins aimed at
-    /// the same framework still share a single pass over the file.
-    fileprivate func resolveInjectionTargets(for assetURLs: [URL]) -> [(target: URL, assets: [URL])] {
-        let overrides = InjectionTargetStore.shared.relativePaths(bid: appID)
-        var groups: [(target: URL, assets: [URL])] = []
-        var automaticAssets: [URL] = []
-
-        for assetURL in assetURLs {
-            guard let relativePath = overrides[assetURL.lastPathComponent] else {
-                automaticAssets.append(assetURL)
-                continue
-            }
-
-            let targetURL = bundleURL.appendingPathComponent(relativePath)
-            let isUsable = FileManager.default.fileExists(atPath: targetURL.path)
-                && (try? isProtectedMachO(targetURL)) == false
-
-            guard isUsable else {
-                DDLogWarn(
-                    "Custom injection target is unavailable for \(assetURL.lastPathComponent): \(relativePath), falling back",
-                    ddlog: logger
-                )
-                automaticAssets.append(assetURL)
-                continue
-            }
-
-            if let index = groups.firstIndex(where: { $0.target.path == targetURL.path }) {
-                groups[index].assets.append(assetURL)
-            } else {
-                DDLogInfo(
-                    "Custom injection target for \(assetURL.lastPathComponent): \(relativePath)",
-                    ddlog: logger
-                )
-                groups.append((target: targetURL, assets: [assetURL]))
-            }
-        }
-
-        guard !automaticAssets.isEmpty else {
-            return groups
-        }
-
-        let automaticTargets = (try? locateAvailableMachOs()) ?? []
-        if automaticTargets.isEmpty {
-            DDLogError("All Mach-Os are protected", ddlog: logger)
-        }
-
-        for target in automaticTargets {
-            if let index = groups.firstIndex(where: { $0.target.path == target.path }) {
-                groups[index].assets.append(contentsOf: automaticAssets)
-            } else {
-                groups.append((target: target, assets: automaticAssets))
-            }
-        }
-
-        return groups
-    }
 
     /// Resolves the frameworks the main executable links **directly** and returns
     /// the smallest one that is not encrypted.
