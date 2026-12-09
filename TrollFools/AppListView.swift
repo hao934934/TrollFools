@@ -19,6 +19,8 @@ struct AppListView: View {
     @EnvironmentObject var appList: AppListModel
     @Environment(\.verticalSizeClass) var verticalSizeClass
 
+    @ObservedObject private var pinnedStore = PinnedAppsStore.shared
+
     @State var selectorOpenedURL: URLIdentifiable? = nil
     @State var selectedIndex: String? = nil
 
@@ -412,20 +414,7 @@ struct AppListView: View {
     func appSection(forKey sectionKey: String) -> some View {
         Section {
             ForEach(appList.activeScopeApps[sectionKey] ?? [], id: \.bid) { app in
-                NavigationLink {
-                    if appList.isSelectorMode, let selectorURL = appList.selectorURL {
-                        InjectView(app, urlList: [selectorURL])
-                    } else {
-                        OptionView(app)
-                    }
-                } label: {
-                    if #available(iOS 16, *) {
-                        AppListCell(app: app)
-                    } else {
-                        AppListCell(app: app)
-                            .padding(.vertical, 4)
-                    }
-                }
+                appRow(app)
             }
         } header: {
             if sectionKey == AppListModel.pinnedSectionKey {
@@ -443,6 +432,62 @@ struct AppListView: View {
             }
         }
         .id("AppSection-\(sectionKey)")
+    }
+
+    @ViewBuilder
+    func appRow(_ app: App) -> some View {
+        if #available(iOS 15, *) {
+            navigationRow(app)
+                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                    rowSwipeActions(app)
+                }
+        } else {
+            navigationRow(app)
+        }
+    }
+
+    @ViewBuilder
+    func navigationRow(_ app: App) -> some View {
+        NavigationLink {
+            if appList.isSelectorMode, let selectorURL = appList.selectorURL {
+                InjectView(app, urlList: [selectorURL])
+            } else {
+                OptionView(app)
+            }
+        } label: {
+            if #available(iOS 16, *) {
+                AppListCell(app: app)
+            } else {
+                AppListCell(app: app)
+                    .padding(.vertical, 4)
+            }
+        }
+    }
+
+    /// Trailing swipe actions: pin sits closest to the edge, the preset-host shortcut behind it.
+    @ViewBuilder
+    func rowSwipeActions(_ app: App) -> some View {
+        if !appList.isSelectorMode && !app.isAdvertisement {
+            Button {
+                pinnedStore.toggle(app.bid)
+            } label: {
+                if pinnedStore.isPinned(app.bid) {
+                    Label(NSLocalizedString("Unpin", comment: ""), systemImage: "pin.slash")
+                } else {
+                    Label(NSLocalizedString("Pin to Top", comment: ""), systemImage: "pin")
+                }
+            }
+            .tint(.orange)
+
+            if app.hasPersistedAssets {
+                Button {
+                    appList.reinjectSingleWithPresetHost(app)
+                } label: {
+                    Label(NSLocalizedString("Preset Host", comment: ""), systemImage: "syringe")
+                }
+                .tint(.blue)
+            }
+        }
     }
 
     @ViewBuilder

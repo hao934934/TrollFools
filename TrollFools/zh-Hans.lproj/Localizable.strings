@@ -418,3 +418,5 @@
 "Uninjected" = "未注入";
 "Injected Applications" = "已注入的应用";
 "Uninjected Applications" = "未注入的应用";
+
+"Preset Host" = "预设宿主";

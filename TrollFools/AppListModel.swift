@@ -446,8 +446,33 @@ final class AppListModel: ObservableObject {
         reinject([app])
     }
 
+    /// Same as `reinjectSingle`, but honours the preset host instead of the automatic one.
+    ///
+    /// "Preset" means the host recorded for this plug-in last time; when there is no record
+    /// yet, it falls back to the ProtobufLite family as soon as the bundle carries one,
+    /// which matches the default the host picker shows.
+    func reinjectSingleWithPresetHost(_ app: App) {
+        reinjectFailedIdentifiers.remove(app.bid)
+        reinject([app], presetHosts: true)
+    }
+
+    /// Resolves the host every plug-in should land on when the preset strategy is used.
+    private static func presetHostPreferences(for app: App, assetURLs: [URL]) -> [String: InjectorV3.HostPreference] {
+        let stored = InjectorV3.storedHostPreferences(bid: app.bid)
+        let hosts = Set(InjectorV3.availableDependencyHostNames(in: app.url))
+        let carriesLiteHost = hosts.contains("ProtobufLite3.framework") || hosts.contains("ProtobufLite.framework")
+        let fallback: InjectorV3.HostPreference = carriesLiteHost ? .liteFamily : .standard
+
+        var preferences = [String: InjectorV3.HostPreference]()
+        for url in assetURLs {
+            let name = url.lastPathComponent
+            preferences[name] = stored[name] ?? fallback
+        }
+        return preferences
+    }
+
     /// Re-injects the persisted assets of the given apps on a background queue.
-    func reinject(_ apps: [App]) {
+    func reinject(_ apps: [App], presetHosts: Bool = false) {
         guard !apps.isEmpty, !isReinjecting else { return }
 
         isReinjecting = true
@@ -493,7 +518,15 @@ final class AppListModel: ObservableObject {
                         try? injector.eject(inBundleURLs, shouldDesist: false)
                     }
 
-                    try injector.inject(assetURLs, shouldPersist: true)
+                    if presetHosts {
+                        try injector.inject(
+                            assetURLs,
+                            shouldPersist: true,
+                            hostPreferences: Self.presetHostPreferences(for: app, assetURLs: assetURLs)
+                        )
+                    } else {
+                        try injector.inject(assetURLs, shouldPersist: true)
+                    }
                     succeeded += 1
                     succeededNames.append(app.name)
                 } catch {
