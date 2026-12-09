@@ -20,7 +20,7 @@
 "After the app upgrade, any injected plugins will be disabled. You will need to manually re-enable them." = "App 更新后，所有已注入的插件都会被禁用。你需要手动重新启用它们。";
 
 /* No comment provided by engineer. */
-"All" = "所有应用";
+"All" = "全部";
 
 /* No comment provided by engineer. */
 "All Applications" = "所有应用";
@@ -413,3 +413,8 @@
 "Unable to locate ProtobufLite." = "找不到 ProtobufLite。";
 "Unable to locate injection host: %@" = "找不到注入宿主：%@";
 "The selected host “%@” is encrypted and cannot be used." = "所选的宿主“%@”已加密，无法使用。";
+
+"Injected" = "已注入";
+"Uninjected" = "未注入";
+"Injected Applications" = "已注入的应用";
+"Uninjected Applications" = "未注入的应用";

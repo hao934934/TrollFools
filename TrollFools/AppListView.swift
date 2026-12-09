@@ -197,9 +197,9 @@ struct AppListView: View {
 
     var searchableListView: some View {
         listView
-            .onChange(of: appList.filter.showPatchedOnly) { showPatchedOnly in
+            .onChange(of: appList.activeScope) { scope in
                 if let searchBar = searchViewModel.searchController?.searchBar {
-                    reloadSearchBarPlaceholder(searchBar, showPatchedOnly: showPatchedOnly)
+                    reloadSearchBarPlaceholder(searchBar, scope: scope)
                 }
             }
             .onReceive(searchViewModel.$searchKeyword) {
@@ -255,22 +255,6 @@ struct AppListView: View {
                     }
                 }
             }
-            ToolbarItem(placement: .navigationBarTrailing) {
-                Button {
-                    appList.filter.showPatchedOnly.toggle()
-                } label: {
-                    if #available(iOS 15, *) {
-                        Image(systemName: appList.filter.showPatchedOnly
-                            ? "line.3.horizontal.decrease.circle.fill"
-                            : "line.3.horizontal.decrease.circle")
-                    } else {
-                        Image(systemName: appList.filter.showPatchedOnly
-                            ? "eject.circle.fill"
-                            : "eject.circle")
-                    }
-                }
-                .accessibilityLabel(NSLocalizedString("Show Patched Only", comment: ""))
-            }
         }
     }
 
@@ -303,7 +287,7 @@ struct AppListView: View {
                         .transition(.opacity)
                 }
 
-                if !appList.filter.isSearching && !appList.filter.showPatchedOnly && !appList.isRebuildNeeded {
+                if !appList.filter.isSearching && !appList.activeScope.filtersByPlugInState && !appList.isRebuildNeeded {
                     if !appList.isSelectorMode {
                         autoReinjectToggle
                             .transition(.opacity)
@@ -318,11 +302,9 @@ struct AppListView: View {
                     }
 
                     paddedHeaderFooterText(
-                        appList.activeScope == .system
-                            ? NSLocalizedString("Only removable system applications are eligible and listed.", comment: "")
-                            : (appList.activeScope != .troll && appList.unsupportedCount > 0
-                                ? String(format: NSLocalizedString("And %d more unsupported user applications.", comment: ""), appList.unsupportedCount)
-                                : "")
+                        appList.unsupportedCount > 0
+                            ? String(format: NSLocalizedString("And %d more unsupported user applications.", comment: ""), appList.unsupportedCount)
+                            : ""
                     )
                     .transition(.opacity)
                 }
@@ -526,11 +508,11 @@ struct AppListView: View {
         searchController.searchBar.autocapitalizationType = .none
         searchController.searchBar.autocorrectionType = .no
 
-        reloadSearchBarPlaceholder(searchController.searchBar, showPatchedOnly: appList.filter.showPatchedOnly)
+        reloadSearchBarPlaceholder(searchController.searchBar, scope: appList.activeScope)
     }
 
-    private func reloadSearchBarPlaceholder(_ searchBar: UISearchBar, showPatchedOnly: Bool) {
-        searchBar.placeholder = (showPatchedOnly
+    private func reloadSearchBarPlaceholder(_ searchBar: UISearchBar, scope: Scope) {
+        searchBar.placeholder = (scope == .injected
             ? NSLocalizedString("Search Patched…", comment: "")
             : NSLocalizedString("Search…", comment: ""))
     }

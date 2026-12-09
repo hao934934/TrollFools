@@ -172,20 +172,20 @@ final class DisabledPlugInsStore {
 final class AppListModel: ObservableObject {
     enum Scope: Int, CaseIterable {
         case all
-        case user
-        case troll
-        case system
+        case injected
+        case unmodified
+
+        /// Whether the scope narrows the list down by plug-in state.
+        var filtersByPlugInState: Bool { self != .all }
 
         var localizedShortName: String {
             switch self {
             case .all:
                 NSLocalizedString("All", comment: "")
-            case .user:
-                NSLocalizedString("User", comment: "")
-            case .troll:
-                NSLocalizedString("TrollStore", comment: "")
-            case .system:
-                NSLocalizedString("System", comment: "")
+            case .injected:
+                NSLocalizedString("Injected", comment: "")
+            case .unmodified:
+                NSLocalizedString("Uninjected", comment: "")
             }
         }
 
@@ -193,12 +193,10 @@ final class AppListModel: ObservableObject {
             switch self {
             case .all:
                 NSLocalizedString("All Applications", comment: "")
-            case .user:
-                NSLocalizedString("User Applications", comment: "")
-            case .troll:
-                NSLocalizedString("TrollStore Applications", comment: "")
-            case .system:
-                NSLocalizedString("Injectable System Applications", comment: "")
+            case .injected:
+                NSLocalizedString("Injected Applications", comment: "")
+            case .unmodified:
+                NSLocalizedString("Uninjected Applications", comment: "")
             }
         }
     }
@@ -351,19 +349,13 @@ final class AppListModel: ObservableObject {
             }
         }
 
-        if filter.showPatchedOnly {
-            filteredApplications = filteredApplications.filter { $0.isInjected || $0.hasPersistedAssets }
-        }
-
         switch activeScope {
         case .all:
             activeScopeApps = groupedAppList(filteredApplications)
-        case .user:
-            activeScopeApps = groupedAppList(filteredApplications.filter { $0.isUser })
-        case .troll:
-            activeScopeApps = groupedAppList(filteredApplications.filter { $0.isFromTroll })
-        case .system:
-            activeScopeApps = groupedAppList(filteredApplications.filter { $0.isFromApple })
+        case .injected:
+            activeScopeApps = groupedAppList(filteredApplications.filter { $0.isInjected || $0.hasPersistedAssets })
+        case .unmodified:
+            activeScopeApps = groupedAppList(filteredApplications.filter { !$0.isInjected && !$0.hasPersistedAssets })
         }
     }
 

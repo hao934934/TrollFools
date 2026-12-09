@@ -351,3 +351,8 @@
 /* Plug-in author */
 "Author" = "Author";
 "Not specified by the plug-in" = "Not specified by the plug-in";
+
+"Injected" = "Injected";
+"Uninjected" = "Uninjected";
+"Injected Applications" = "Injected Applications";
+"Uninjected Applications" = "Uninjected Applications";
