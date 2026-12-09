@@ -203,14 +203,6 @@ final class AppListModel: ObservableObject {
 
     /// Section key of the pinned group. It is excluded from the alphabetical index.
     static let pinnedSectionKey = "★"
-    static let modifiedSectionKey = "已修改"
-    static let unmodifiedSectionKey = "未修改"
-    @Published var groupByModification = UserDefaults.standard.bool(forKey: "GroupAppsByModification") {
-        didSet {
-            UserDefaults.standard.set(groupByModification, forKey: "GroupAppsByModification")
-            performFilter()
-        }
-    }
 
     static let isLegacyDevice: Bool = { UIScreen.main.fixedCoordinateSpace.bounds.height <= 736.0 }()
     static let hasTrollStore: Bool = { LSApplicationProxy(forIdentifier: "com.opa334.TrollStore") != nil }()
@@ -656,15 +648,6 @@ extension AppListModel {
                 groupedApps[Self.pinnedSectionKey] = pinnedApps
                 pinnedSet = Set(pinnedApps.map(\.bid))
             }
-        }
-
-        if groupByModification {
-            let remaining = apps.filter { !pinnedSet.contains($0.bid) }
-            let modified = remaining.filter { $0.isInjected || $0.hasPersistedAssets }
-            let unmodified = remaining.filter { !$0.isInjected && !$0.hasPersistedAssets }
-            if !modified.isEmpty { groupedApps[Self.modifiedSectionKey] = modified }
-            if !unmodified.isEmpty { groupedApps[Self.unmodifiedSectionKey] = unmodified }
-            return groupedApps
         }
 
         for app in apps where !pinnedSet.contains(app.bid) {

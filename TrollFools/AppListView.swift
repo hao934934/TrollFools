@@ -35,7 +35,7 @@ struct AppListView: View {
 
     /// Section keys for the alphabetical scroller, excluding the pinned group.
     var sectionIndexKeys: [String] {
-        appList.groupByModification ? [] : appList.activeScopeApps.keys.filter { $0 != AppListModel.pinnedSectionKey }
+        appList.activeScopeApps.keys.filter { $0 != AppListModel.pinnedSectionKey }
     }
 
     var appString: String {
@@ -260,7 +260,6 @@ struct AppListView: View {
 
     var topSection: some View {
         Section {
-            Toggle("按修改状态分组", isOn: $appList.groupByModification)
             if appList.isReinjecting {
                 reinjectingRow
                     .transition(.opacity)
