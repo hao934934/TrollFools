@@ -23,8 +23,6 @@ struct PlugInCell: View {
     @Binding var quickLookExport: URL?
     @State var isEnabled: Bool = false
     @State private var isShowingDetails = false
-    @State private var versionLabel: String?
-    @State private var versionHistory: [PlugInVersionObservation] = []
 
     let plugIn: InjectedPlugIn
 
@@ -67,19 +65,6 @@ struct PlugInCell: View {
                             .lineLimit(2)
                     }
 
-                    if let versionLabel = versionLabel {
-                        Text("版本：\(versionLabel)")
-                            .font(.subheadline)
-                            .foregroundColor(.secondary)
-                    }
-                    if !versionHistory.isEmpty {
-                        DisclosureGroup("版本记录（首次发现时间）") {
-                            ForEach(versionHistory) { record in
-                                Text("\(record.version) · \(gDateFormatter.string(from: record.observedAt))")
-                                    .font(.caption)
-                            }
-                        }
-                    }
                     Text(gDateFormatter.string(from: plugIn.createdAt))
                         .font(.subheadline)
                         .lineLimit(1)
@@ -87,6 +72,9 @@ struct PlugInCell: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
+            .onTapGesture {
+                isEnabled.toggle()
+            }
 
             Button {
                 isShowingDetails = true
@@ -104,15 +92,6 @@ struct PlugInCell: View {
         .disabled(ejectList.processingPlugIn != nil)
         .onAppear {
             isEnabled = plugIn.isEnabled
-            let url = plugIn.url
-            DispatchQueue.global(qos: .utility).async {
-                let details = PlugInInspector.inspect(url)
-                let history = PlugInVersionHistory.observe(url, details: details)
-                DispatchQueue.main.async {
-                    versionLabel = details.version
-                    versionHistory = history
-                }
-            }
         }
         .onChange(of: isEnabled) { value in
             ejectList.togglePlugIn(plugIn, isEnabled: value)
