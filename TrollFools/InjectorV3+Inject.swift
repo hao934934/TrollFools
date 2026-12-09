@@ -53,23 +53,110 @@ extension InjectorV3 {
         }
     }
 
+    /// 插件写进哪一个二进制，是另一半自由。
+    ///
+    /// 大部分插件注到主程序就够，但像 HBB 这种会自己挑宿主、按「自己被注在哪个
+    /// 文件里」决定功能开关的，必须落到它认可的那个框架上。`standard` 保持原来的
+    /// 自动选择，另外两种由用户明确指定。
+    enum HostPreference: Equatable, Hashable, Codable {
+        /// 自动：主程序优先，其次主程序直接链接的框架。
+        case standard
+        /// Lite 家族：按 ProtobufLite3 → ProtobufLite 的顺序取第一个存在的。
+        case liteFamily
+        /// 指定 `Frameworks/` 下的某个框架或动态库。
+        case named(String)
+
+        static let standardStorageValue = "standard"
+        static let liteFamilyStorageValue = "lite"
+        static let namedStoragePrefix = "named:"
+
+        var storageValue: String {
+            switch self {
+            case .standard: return Self.standardStorageValue
+            case .liteFamily: return Self.liteFamilyStorageValue
+            case .named(let name): return Self.namedStoragePrefix + name
+            }
+        }
+
+        init(storageValue: String) {
+            if storageValue == Self.liteFamilyStorageValue {
+                self = .liteFamily
+            } else if storageValue.hasPrefix(Self.namedStoragePrefix) {
+                let name = String(storageValue.dropFirst(Self.namedStoragePrefix.count))
+                self = name.isEmpty ? .standard : .named(name)
+            } else {
+                self = .standard
+            }
+        }
+
+        var localizedDescription: String {
+            displayName(in: nil)
+        }
+
+        /// Lite 家族按这个 App 里实际存在的框架来写，不把 3 写死。
+        func displayName(in bundleURL: URL?) -> String {
+            switch self {
+            case .standard:
+                return NSLocalizedString("Default Strategy", comment: "")
+            case .liteFamily:
+                guard let bundleURL else {
+                    return "ProtobufLite"
+                }
+                return InjectorV3.liteFamilyDisplayName(in: bundleURL)
+            case .named(let name):
+                return name
+            }
+        }
+    }
+
+    /// 和 `locateLiteFamilyHost` 同一顺序：有 ProtobufLite3 才叫这个名字。
+    static func liteFamilyDisplayName(in bundleURL: URL) -> String {
+        let names = Set(availableDependencyHostNames(in: bundleURL))
+        if names.contains("ProtobufLite3.framework") {
+            return "ProtobufLite3"
+        }
+        return "ProtobufLite"
+    }
+
     // MARK: - Instance Methods
 
     func inject(_ assetURLs: [URL], shouldPersist: Bool) throws {
+        try inject(assetURLs, shouldPersist: shouldPersist, hostPreferences: [:])
+    }
+
+    /// 用上次记住的宿主重新注入，供「App 更新后自动重注」使用。
+    func injectUsingStoredHosts(_ assetURLs: [URL], shouldPersist: Bool) throws {
+        try inject(
+            assetURLs,
+            shouldPersist: shouldPersist,
+            hostPreferences: storedHostPreferences(forAssetNames: assetURLs.map(\.lastPathComponent))
+        )
+    }
+
+    func inject(_ assetURLs: [URL], shouldPersist: Bool, hostPreferences: [String: HostPreference]) throws {
         didUseMachOEnumerationFallback = false
         let preparedAssetURLs = try preprocessAssets(assetURLs)
 
         precondition(!preparedAssetURLs.isEmpty, "No asset to inject.")
         terminateApp()
 
+        // 解包/复制后插件名不变，按文件名沿用用户的选择即可；zip/deb 里带出来的
+        // 插件没在界面上被选过，落回自动策略。
+        var resolved = [String: HostPreference]()
+        for url in preparedAssetURLs {
+            resolved[url.lastPathComponent] = hostPreferences[url.lastPathComponent] ?? .standard
+        }
+
         try injectBundles(preparedAssetURLs
             .filter { $0.pathExtension.lowercased() == "bundle" })
 
         try injectDylibsAndFrameworks(preparedAssetURLs
-            .filter { $0.pathExtension.lowercased() == "dylib" || $0.pathExtension.lowercased() == "framework" })
+            .filter { $0.pathExtension.lowercased() == "dylib" || $0.pathExtension.lowercased() == "framework" },
+            hostPreferences: resolved)
 
         if shouldPersist {
             try persist(preparedAssetURLs)
+            persistHostPreferences(resolved.filter { $0.value != .standard })
         }
     }
 
@@ -88,7 +175,7 @@ extension InjectorV3 {
         }
     }
 
-    fileprivate func injectDylibsAndFrameworks(_ assetURLs: [URL]) throws {
+    fileprivate func injectDylibsAndFrameworks(_ assetURLs: [URL], hostPreferences: [String: HostPreference]) throws {
         guard !assetURLs.isEmpty else {
             return
         }
@@ -107,59 +194,107 @@ extension InjectorV3 {
 
         try assetURLs.forEach {
             try standardizeLoadCommandDylibToSubstrate($0)
-            try applyCoreTrustBypass($0)
+            // A plug-in that does not link CydiaSubstrate never reaches
+            // install_name_tool, so the later ct_bypass would skip ldid. ct_bypass
+            // does not add the missing __LINKEDIT tail page hash, and mapping that
+            // plug-in SIGKILLs the app (CODESIGNING: Invalid Page). Resign the
+            // plug-in itself here. Do not do this for an encrypted host: that
+            // signature is what ct_bypass has to keep.
+            try applyCoreTrustBypass($0, normalizeSignature: true)
         }
         lap("prepare-plug-ins")
 
         let substrateFwkURL = try prepareSubstrate()
         lap("substrate")
 
-        let targetMachOs = try locateAvailableMachOs()
-        lap("locate-targets")
-        guard !targetMachOs.isEmpty else {
+        // 宿主可能不止一个（自动策略在全量回退时会选多个，指定宿主时则是另一个
+        // 二进制），所以先分组，再统一备份、统一拷贝，最后逐宿主写命令。
+        let groups = try groupedAssetsByHost(assetURLs, hostPreferences: hostPreferences)
+        guard !groups.isEmpty else {
             DDLogError("All Mach-Os are protected", ddlog: logger)
 
             throw Error.generic(NSLocalizedString("No eligible framework found.\n\nIt is usually not a bug with TrollFools itself, but rather with the target app. You may re-install that from App Store. You can’t use TrollFools with apps installed via “Asspp” or tweaks like “NoAppThinning”.", comment: ""))
         }
+        lap("locate-targets")
 
-        DDLogInfo("Best matched Mach-Os (\(targetMachOs.count)): \(targetMachOs.map { $0.lastPathComponent })", ddlog: logger)
+        let hosts = Array(groups.keys)
+        for host in hosts {
+            DDLogInfo("Injection host \(host.path) ← \(groups[host]?.map(\.lastPathComponent) ?? [])", ddlog: logger)
+            try makeAlternate(host)
+        }
+        lap("backup")
 
         let resourceURLs: [URL] = [substrateFwkURL] + assetURLs
-        try copyfiles(resourceURLs)
-        lap("copy-resources")
-
-        var preparedTargets: [URL] = []
         do {
-            for targetMachO in targetMachOs {
-                try makeAlternate(targetMachO)
-                preparedTargets.append(targetMachO)
-                lap("backup")
+            try copyfiles(resourceURLs)
+            lap("copy-resources")
 
-                try insertLoadCommandsOfAssets(assetURLs, to: targetMachO)
+            for (host, assets) in groups {
+                try insertLoadCommandsOfAssets(assets, to: host)
                 lap("patch-load-commands")
 
-                try applyCoreTrustBypass(targetMachO)
+                try applyCoreTrustBypass(host)
                 lap("re-sign")
             }
         } catch {
-            for target in preparedTargets.reversed() {
-                try? restoreAlternate(target)
+            for host in hosts {
+                try? restoreAlternate(host)
             }
             try? batchRemove(resourceURLs)
             throw error
         }
 
         let totalMS = Int((CFAbsoluteTimeGetCurrent() - startedAt) * 1000)
-        recordInjectedTargets(targetMachOs)
+        recordInjectedTargets(hosts)
         DDLogInfo(
-            "Inject timing: \(targetMachOs.map { $0.lastPathComponent }.joined(separator: ",")) (total \(totalMS) ms, targets \(targetMachOs.count))",
+            "Inject timing: \(hosts.map { $0.lastPathComponent }.joined(separator: ",")) (total \(totalMS) ms, targets \(hosts.count))",
             ddlog: logger
         )
     }
 
+    /// 把插件按「写进哪个二进制」分组。`.standard` 的交给原来的自动选择，
+    /// 其余两种各自解析成一个具体宿主。
+    fileprivate func groupedAssetsByHost(_ assetURLs: [URL], hostPreferences: [String: HostPreference]) throws -> [URL: [URL]] {
+        var automaticAssets = [URL]()
+        var groups = [URL: [URL]]()
+
+        for assetURL in assetURLs {
+            switch hostPreferences[assetURL.lastPathComponent] ?? .standard {
+            case .standard:
+                automaticAssets.append(assetURL)
+            case .liteFamily:
+                let host = try locateLiteFamilyHost()
+                try requireInjectableHost(host)
+                groups[host, default: []].append(assetURL)
+            case .named(let name):
+                guard let host = locateNamedHost(name) else {
+                    throw Error.generic(String(
+                        format: NSLocalizedString("Unable to locate injection host: %@", comment: ""),
+                        name
+                    ))
+                }
+                try requireInjectableHost(host)
+                groups[host, default: []].append(assetURL)
+            }
+        }
+
+        if !automaticAssets.isEmpty {
+            let targetMachOs = try locateAvailableMachOs()
+            guard !targetMachOs.isEmpty else {
+                throw Error.generic(NSLocalizedString("No eligible framework found.\n\nIt is usually not a bug with TrollFools itself, but rather with the target app. You may re-install that from App Store. You can’t use TrollFools with apps installed via “Asspp” or tweaks like “NoAppThinning”.", comment: ""))
+            }
+            DDLogInfo("Injection hosts \(targetMachOs.map(\.path))", ddlog: logger)
+            for targetMachO in targetMachOs {
+                groups[targetMachO, default: []].append(contentsOf: automaticAssets)
+            }
+        }
+
+        return groups
+    }
+
     // MARK: - Core Trust
 
-    fileprivate func applyCoreTrustBypass(_ target: URL) throws {
+    fileprivate func applyCoreTrustBypass(_ target: URL, normalizeSignature: Bool = false) throws {
         let isFramework = checkIsBundle(target)
 
         let machO: URL
@@ -169,6 +304,9 @@ extension InjectorV3 {
             machO = target
         }
 
+        if normalizeSignature {
+            try cmdPseudoSign(machO, force: true)
+        }
         try cmdCoreTrustBypass(machO, teamID: teamID)
         try cmdChangeOwnerToInstalld(target, recursively: isFramework)
     }
@@ -368,6 +506,145 @@ extension InjectorV3 {
     }
 
     // MARK: - Path Finder
+
+    /// 用户指定的宿主必须是可改写的：加密的二进制改完后签名失效，装上必崩，
+    /// 与其等到 App 启动才失败，不如在注入前就说清楚。
+    fileprivate func requireInjectableHost(_ target: URL) throws {
+        if try isProtectedMachO(target) {
+            throw Error.generic(String(
+                format: NSLocalizedString("The selected host “%@” is encrypted and cannot be used.", comment: ""),
+                target.lastPathComponent
+            ))
+        }
+    }
+
+    /// ProtobufLite3 优先，其次 ProtobufLite，最后报错。
+    func locateLiteFamilyHost() throws -> URL {
+        if let host = locateFrameworkMainHost(named: "ProtobufLite3") {
+            DDLogInfo("Lite-family host resolved to ProtobufLite3: \(host.path)", ddlog: logger)
+            return host
+        }
+
+        if let host = locateFrameworkMainHost(named: "ProtobufLite") {
+            DDLogInfo("Lite-family host resolved to ProtobufLite: \(host.path)", ddlog: logger)
+            return host
+        }
+
+        throw Error.generic(NSLocalizedString("Unable to locate ProtobufLite.", comment: ""))
+    }
+
+    /// 只解析 `Frameworks/<name>.framework` 的主 Mach-O
+    /// （CFBundleExecutable，否则同名可执行文件）。
+    fileprivate func locateFrameworkMainHost(named familyName: String) -> URL? {
+        let frameworkURL = bundleURL
+            .appendingPathComponent("Frameworks")
+            .appendingPathComponent("\(familyName).framework")
+        guard checkIsBundle(frameworkURL) else {
+            return nil
+        }
+        if let executableURL = try? locateExecutableInBundle(frameworkURL), isReadableMachO(executableURL) {
+            return executableURL
+        }
+        let fallback = frameworkURL.appendingPathComponent(familyName)
+        guard isReadableMachO(fallback) else {
+            return nil
+        }
+        return fallback
+    }
+
+    fileprivate func isReadableMachO(_ target: URL) -> Bool {
+        FileManager.default.isReadableFile(atPath: target.path) && isMachO(target)
+    }
+
+    /// 支持 `Foo.framework`、`Foo`、`Foo.dylib` 三种写法，指到同一个文件。
+    func locateNamedHost(_ name: String) -> URL? {
+        let raw = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty else {
+            return nil
+        }
+
+        let frameworksURL = bundleURL.appendingPathComponent("Frameworks")
+        let lower = raw.lowercased()
+        let withoutFrameworkExt = lower.hasSuffix(".framework") ? String(raw.dropLast(10)) : raw
+        let withoutDylibExt = lower.hasSuffix(".dylib") ? String(raw.dropLast(6)) : raw
+
+        var candidates = [URL]()
+        let frameworkNames = Set([raw, "\(withoutFrameworkExt).framework", "\(withoutDylibExt).framework"])
+        for frameworkName in frameworkNames {
+            let frameworkURL = frameworksURL.appendingPathComponent(frameworkName)
+            if checkIsBundle(frameworkURL) {
+                if let executableURL = try? locateExecutableInBundle(frameworkURL) {
+                    candidates.append(executableURL)
+                }
+                candidates.append(frameworkURL.appendingPathComponent(withoutFrameworkExt))
+                if withoutFrameworkExt != withoutDylibExt {
+                    candidates.append(frameworkURL.appendingPathComponent(withoutDylibExt))
+                }
+            }
+        }
+
+        candidates.append(frameworksURL.appendingPathComponent(raw))
+        candidates.append(frameworksURL.appendingPathComponent(withoutFrameworkExt))
+        candidates.append(frameworksURL.appendingPathComponent("\(withoutDylibExt).dylib"))
+
+        var seen = Set<String>()
+        for candidate in candidates {
+            let path = candidate.path
+            guard seen.insert(path).inserted else {
+                continue
+            }
+            guard isReadableMachO(candidate) else {
+                continue
+            }
+            return candidate
+        }
+
+        return nil
+    }
+
+    /// `Frameworks/` 下所有可以当宿主的条目，Lite 家族排最前，方便界面直接列出来。
+    static func availableDependencyHostNames(in bundleURL: URL) -> [String] {
+        let frameworksURL = bundleURL.appendingPathComponent("Frameworks")
+        guard let contents = try? FileManager.default.contentsOfDirectory(
+            at: frameworksURL,
+            includingPropertiesForKeys: [.isDirectoryKey, .isRegularFileKey]
+        ) else {
+            return []
+        }
+
+        let names = contents
+            .compactMap { url -> String? in
+                let name = url.lastPathComponent
+                let lower = name.lowercased()
+                if name.hasPrefix(".") || name.hasSuffix(".\(alternateSuffix)") {
+                    return nil
+                }
+                if lower.hasPrefix("libswift") || ignoredDylibAndFrameworkNames.contains(lower) {
+                    return nil
+                }
+                if FileManager.default.fileExists(atPath: url.appendingPathComponent(".troll-fools").path) {
+                    return nil
+                }
+                if lower.hasSuffix(".framework") || lower.hasSuffix(".dylib") {
+                    return name
+                }
+                let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey])
+                if values?.isRegularFile == true && !name.contains(".") {
+                    return name
+                }
+                return nil
+            }
+
+        let priority = ["ProtobufLite3.framework", "ProtobufLite2.framework", "ProtobufLite.framework"]
+        return names.sorted { lhs, rhs in
+            let lhsRank = priority.firstIndex(of: lhs) ?? priority.count
+            let rhsRank = priority.firstIndex(of: rhs) ?? priority.count
+            if lhsRank != rhsRank {
+                return lhsRank < rhsRank
+            }
+            return lhs.localizedStandardCompare(rhs) == .orderedAscending
+        }
+    }
 
     /// Resolves the frameworks the main executable links **directly** and returns
     /// the smallest one that is not encrypted.
