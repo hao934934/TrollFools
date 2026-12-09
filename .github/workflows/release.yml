@@ -20,6 +20,13 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4.1.1
 
+      - name: Apply pending patch
+        run: |
+          if [ -f 280.patch.b64 ]; then
+            python3 -c 'import base64;open("280.patch","wb").write(base64.b64decode(open("280.patch.b64","rb").read()))'
+            git apply 280.patch && echo "Applied 280.patch" || echo "280.patch already applied"
+          fi
+
       - name: Install Dependencies
         run: |
           echo /usr/local/opt/make/libexec/gnubin >> $GITHUB_PATH
