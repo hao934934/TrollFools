@@ -57,6 +57,14 @@ struct PlugInDetails {
     }
 }
 
+/// Result of reading only the header and load commands of a Mach-O. Used when
+/// listing injection targets, where reading the full `Info.plist`, the linked
+/// libraries and the directory size of every framework would be far too slow.
+struct BinaryProbe {
+    var architectures: [String] = []
+    var isEncrypted = false
+}
+
 /// Reads the parts of a Mach-O that matter when a plug-in misbehaves: which
 /// architectures it carries, how old a system it targets, what it links against,
 /// and — for Theos-built tweaks — the `Info.plist` embedded in `__TEXT`.
@@ -104,6 +112,64 @@ enum PlugInInspector {
     }
 
     // MARK: - File size
+
+    /// Header-only probe: architecture list plus whether the slice is encrypted.
+    static func probe(_ url: URL) -> BinaryProbe {
+        var probe = BinaryProbe()
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return probe }
+        defer { try? handle.close() }
+
+        for slice in machOSlices(in: handle) {
+            let arch = architectureName(cpuType: slice.cpuType, cpuSubType: slice.cpuSubType)
+            if !probe.architectures.contains(arch) {
+                probe.architectures.append(arch)
+            }
+            if isSliceEncrypted(slice, in: handle) {
+                probe.isEncrypted = true
+            }
+        }
+        return probe
+    }
+
+    private static func isSliceEncrypted(_ slice: Slice, in handle: FileHandle) -> Bool {
+        guard let magic = readUInt32(handle, at: slice.offset),
+              magic == 0xFEED_FACF || magic == 0xFEED_FACE
+        else {
+            return false
+        }
+
+        let is64 = magic == 0xFEED_FACF
+        let headerSize: UInt64 = is64 ? 32 : 28
+
+        guard let count = readUInt32(handle, at: slice.offset + 16),
+              let bytes = readUInt32(handle, at: slice.offset + 20)
+        else {
+            return false
+        }
+
+        var cursor = slice.offset + headerSize
+        let end = cursor + UInt64(bytes)
+
+        for _ in 0 ..< count {
+            guard cursor + 8 <= end,
+                  let command = readUInt32(handle, at: cursor),
+                  let commandSize = readUInt32(handle, at: cursor + 4),
+                  commandSize >= 8
+            else {
+                break
+            }
+
+            if command == 0x2C || command == 0x21, // LC_ENCRYPTION_INFO(_64)
+               let cryptID = readUInt32(handle, at: cursor + 16), cryptID != 0
+            {
+                return true
+            }
+
+            cursor += UInt64(commandSize)
+        }
+
+        return false
+    }
 
     private static func sizeOfItem(_ url: URL) -> Int64 {
         if let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey]),

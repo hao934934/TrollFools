@@ -351,3 +351,16 @@
 /* Plug-in author */
 "Author" = "Author";
 "Not specified by the plug-in" = "Not specified by the plug-in";
+
+/* Advanced injection */
+"Advanced Injection…" = "Advanced Injection…";
+"Advanced Injection" = "Advanced Injection";
+"Automatic" = "Automatic";
+"Let TrollFools choose the safest target" = "Let TrollFools choose the safest target";
+"Mach-O Targets" = "Mach-O Targets";
+"Scanning…" = "Scanning…";
+"Show encrypted binaries" = "Show encrypted binaries";
+"Main Executable" = "Main Executable";
+"Injection Target Saved" = "Injection Target Saved";
+"If this plug-in is currently enabled, turn it off and on again to apply the new target." = "If this plug-in is currently enabled, turn it off and on again to apply the new target.";
+"OK" = "OK";

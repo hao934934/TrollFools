@@ -16,13 +16,22 @@ private let gDateFormatter: DateFormatter = {
     return formatter
 }()
 
+private enum PlugInSheet: String, Identifiable {
+    case details
+    case targets
+
+    var id: String { rawValue }
+}
+
 struct PlugInCell: View {
     @EnvironmentObject var ejectList: EjectListModel
     @Environment(\.verticalSizeClass) var verticalSizeClass
 
     @Binding var quickLookExport: URL?
     @State var isEnabled: Bool = false
-    @State private var isShowingDetails = false
+    @State private var activeSheet: PlugInSheet?
+    @State private var isTargetHintPresented = false
+    @State private var targetName: String?
 
     let plugIn: InjectedPlugIn
 
@@ -65,9 +74,10 @@ struct PlugInCell: View {
                             .lineLimit(2)
                     }
 
-                    Text(gDateFormatter.string(from: plugIn.createdAt))
+                    Text(gDateFormatter.string(from: plugIn.createdAt) + (targetName.map { "  ·  → \($0)" } ?? ""))
                         .font(.subheadline)
                         .lineLimit(1)
+                        .foregroundColor(targetName == nil ? .secondary : .accentColor)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -77,7 +87,7 @@ struct PlugInCell: View {
             }
 
             Button {
-                isShowingDetails = true
+                activeSheet = .details
             } label: {
                 Image(systemName: "info.circle")
                     .font(.body)
@@ -92,6 +102,7 @@ struct PlugInCell: View {
         .disabled(ejectList.processingPlugIn != nil)
         .onAppear {
             isEnabled = plugIn.isEnabled
+            refreshTargetName()
         }
         .onChange(of: isEnabled) { value in
             ejectList.togglePlugIn(plugIn, isEnabled: value)
@@ -105,9 +116,15 @@ struct PlugInCell: View {
         }
         .contextMenu {
             Button {
-                isShowingDetails = true
+                activeSheet = .details
             } label: {
                 Label(NSLocalizedString("Details", comment: ""), systemImage: "info.circle")
+            }
+
+            Button {
+                activeSheet = .targets
+            } label: {
+                Label(NSLocalizedString("Advanced Injection…", comment: ""), systemImage: "arrow.triangle.branch")
             }
 
             if #available(iOS 16.4, *) {
@@ -133,9 +150,38 @@ struct PlugInCell: View {
             }
             .disabled(!isFilzaInstalled)
         }
-        .sheet(isPresented: $isShowingDetails) {
-            PlugInDetailView(plugIn: plugIn)
+        .sheet(item: $activeSheet, onDismiss: {
+            let previous = targetName
+            refreshTargetName()
+            if previous != targetName {
+                // The sheet is still finishing its dismissal animation; asking for
+                // an alert in the same run loop tends to be dropped on older iOS.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                    isTargetHintPresented = true
+                }
+            }
+        }) { sheet in
+            switch sheet {
+            case .details:
+                PlugInDetailView(plugIn: plugIn)
+            case .targets:
+                InjectionTargetPicker(app: ejectList.app, plugInURL: plugIn.url)
+            }
         }
+        .alert(isPresented: $isTargetHintPresented) {
+            Alert(
+                title: Text(NSLocalizedString("Injection Target Saved", comment: "")),
+                message: Text(NSLocalizedString("If this plug-in is currently enabled, turn it off and on again to apply the new target.", comment: "")),
+                dismissButton: .default(Text(NSLocalizedString("OK", comment: "")))
+            )
+        }
+    }
+
+    private func refreshTargetName() {
+        targetName = InjectionTargetStore.shared.displayName(
+            bid: ejectList.app.bid,
+            plugInName: plugIn.url.lastPathComponent
+        )
     }
 
     private func exportPlugIn() {
@@ -376,5 +422,230 @@ struct PlugInDetailView: View {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
             self.isCopied = false
         }
+    }
+}
+
+// MARK: - Advanced Injection
+
+struct InjectionTargetCandidate: Identifiable {
+    let id: String
+    let url: URL
+    let displayName: String
+    let subtitle: String
+    let isEncrypted: Bool
+    let isMain: Bool
+}
+
+/// Lists the binaries inside the app bundle that can carry a load command.
+///
+/// Only the top level of `Frameworks/` is walked: that is where every framework
+/// and stand-alone dylib of a normal app lives, and going deeper would turn a
+/// long list into an unusable one. Sizes are the file's own size, not the
+/// recursive size of the framework directory — this list is about targets, and
+/// stat-ing every nested resource would make scanning hundreds of frameworks
+/// take seconds on device.
+enum InjectionTargetScanner {
+    static func scan(bundleURL: URL) -> [InjectionTargetCandidate] {
+        let fm = FileManager.default
+        var candidates: [InjectionTargetCandidate] = []
+
+        if let executable = Bundle(url: bundleURL)?.executableURL {
+            candidates.append(makeCandidate(url: executable, bundleURL: bundleURL, isMain: true))
+        }
+
+        let frameworksURL = bundleURL.appendingPathComponent("Frameworks", isDirectory: true)
+        if let entries = try? fm.contentsOfDirectory(
+            at: frameworksURL,
+            includingPropertiesForKeys: [.isDirectoryKey],
+            options: [.skipsHiddenFiles]
+        ) {
+            for entry in entries {
+                switch entry.pathExtension.lowercased() {
+                case "framework":
+                    if let executable = Bundle(url: entry)?.executableURL {
+                        candidates.append(makeCandidate(url: executable, bundleURL: bundleURL, isMain: false))
+                    }
+                case "dylib":
+                    candidates.append(makeCandidate(url: entry, bundleURL: bundleURL, isMain: false))
+                default:
+                    break
+                }
+            }
+        }
+
+        return candidates.sorted { lhs, rhs in
+            if lhs.isMain != rhs.isMain { return lhs.isMain }
+            if lhs.isEncrypted != rhs.isEncrypted { return !lhs.isEncrypted }
+            return lhs.displayName.localizedStandardCompare(rhs.displayName) == .orderedAscending
+        }
+    }
+
+    private static func makeCandidate(url: URL, bundleURL: URL, isMain: Bool) -> InjectionTargetCandidate {
+        let relativePath = url.path.hasPrefix(bundleURL.path + "/")
+            ? String(url.path.dropFirst(bundleURL.path.count + 1))
+            : url.lastPathComponent
+
+        let probe = PlugInInspector.probe(url)
+        let size = ((try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize) ?? 0
+
+        var parts: [String] = []
+        if !probe.architectures.isEmpty {
+            parts.append(probe.architectures.joined(separator: " · "))
+        }
+        if size > 0 {
+            parts.append(ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file))
+        }
+
+        let displayName: String
+        if isMain {
+            displayName = NSLocalizedString("Main Executable", comment: "")
+        } else if relativePath.hasPrefix("Frameworks/") {
+            displayName = String(relativePath.dropFirst("Frameworks/".count))
+        } else {
+            displayName = relativePath
+        }
+
+        return InjectionTargetCandidate(
+            id: relativePath,
+            url: url,
+            displayName: displayName,
+            subtitle: parts.joined(separator: "  ·  "),
+            isEncrypted: probe.isEncrypted,
+            isMain: isMain
+        )
+    }
+}
+
+struct InjectionTargetPicker: View {
+    let app: App
+    let plugInURL: URL
+
+    @Environment(\.presentationMode) private var presentationMode
+    @State private var candidates: [InjectionTargetCandidate] = []
+    @State private var isLoading = true
+    @State private var selectedPath: String?
+    @State private var showsEncrypted = false
+    @State private var didLoad = false
+
+    private var visibleCandidates: [InjectionTargetCandidate] {
+        showsEncrypted ? candidates : candidates.filter { !$0.isEncrypted }
+    }
+
+    var body: some View {
+        NavigationView {
+            List {
+                Section {
+                    Button(action: { selectedPath = nil }) {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(NSLocalizedString("Automatic", comment: ""))
+                                    .foregroundColor(.primary)
+                                Text(NSLocalizedString("Let TrollFools choose the safest target", comment: ""))
+                                    .font(.footnote)
+                                    .foregroundColor(.secondary)
+                            }
+                            Spacer()
+                            if selectedPath == nil {
+                                Image(systemName: "checkmark")
+                                    .foregroundColor(.accentColor)
+                            }
+                        }
+                    }
+                    .buttonStyle(PlainButtonStyle())
+                }
+
+                if isLoading {
+                    Section {
+                        HStack(spacing: 10) {
+                            ProgressView()
+                            Text(NSLocalizedString("Scanning…", comment: ""))
+                                .foregroundColor(.secondary)
+                        }
+                    }
+                } else {
+                    Section(header: Text(NSLocalizedString("Mach-O Targets", comment: ""))) {
+                        ForEach(visibleCandidates) { candidate in
+                            Button(action: { select(candidate) }) {
+                                candidateRow(candidate)
+                            }
+                            .buttonStyle(PlainButtonStyle())
+                            .disabled(candidate.isEncrypted)
+                        }
+                    }
+
+                    Section {
+                        Toggle(NSLocalizedString("Show encrypted binaries", comment: ""), isOn: $showsEncrypted)
+                    }
+                }
+            }
+            .listStyle(GroupedListStyle())
+            .navigationBarTitle(NSLocalizedString("Advanced Injection", comment: ""), displayMode: .inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button(NSLocalizedString("Done", comment: "")) { save() }
+                }
+            }
+            .onAppear(perform: load)
+        }
+        .navigationViewStyle(StackNavigationViewStyle())
+    }
+
+    private func candidateRow(_ candidate: InjectionTargetCandidate) -> some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(candidate.displayName)
+                    .font(.subheadline)
+                    .foregroundColor(candidate.isEncrypted ? .secondary : .primary)
+                    .lineLimit(2)
+                Text(candidate.subtitle)
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: 8)
+
+            if candidate.isEncrypted {
+                Text(NSLocalizedString("Encrypted", comment: ""))
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            } else if selectedPath == candidate.id {
+                Image(systemName: "checkmark")
+                    .foregroundColor(.accentColor)
+            }
+        }
+    }
+
+    private func select(_ candidate: InjectionTargetCandidate) {
+        guard !candidate.isEncrypted else { return }
+        selectedPath = candidate.id
+    }
+
+    private func load() {
+        guard !didLoad else { return }
+        didLoad = true
+
+        selectedPath = InjectionTargetStore.shared.relativePath(
+            bid: app.bid,
+            plugInName: plugInURL.lastPathComponent
+        )
+
+        let bundleURL = app.url
+        DispatchQueue.global(qos: .userInitiated).async {
+            let scanned = InjectionTargetScanner.scan(bundleURL: bundleURL)
+            DispatchQueue.main.async {
+                candidates = scanned
+                isLoading = false
+            }
+        }
+    }
+
+    private func save() {
+        InjectionTargetStore.shared.setRelativePath(
+            selectedPath,
+            bid: app.bid,
+            plugInName: plugInURL.lastPathComponent
+        )
+        presentationMode.wrappedValue.dismiss()
     }
 }

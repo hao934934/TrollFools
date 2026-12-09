@@ -393,3 +393,16 @@
 /* Plug-in author */
 "Author" = "作者";
 "Not specified by the plug-in" = "插件未标注";
+
+/* Advanced injection */
+"Advanced Injection…" = "高级注入…";
+"Advanced Injection" = "高级注入";
+"Automatic" = "自动";
+"Let TrollFools choose the safest target" = "由 TrollFools 自动选择最安全的目标";
+"Mach-O Targets" = "可注入的二进制";
+"Scanning…" = "正在扫描…";
+"Show encrypted binaries" = "显示已加密的二进制";
+"Main Executable" = "主程序";
+"Injection Target Saved" = "注入目标已保存";
+"If this plug-in is currently enabled, turn it off and on again to apply the new target." = "若该插件当前处于开启状态，请关闭后再开启一次，以应用新的注入目标。";
+"OK" = "好";
