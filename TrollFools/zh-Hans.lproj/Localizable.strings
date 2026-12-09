@@ -309,7 +309,7 @@
 "View Logs" = "查看日志";
 
 /* No comment provided by engineer. */
-"XXTouch Elite TS" = "XXTouch Elite TS";
+"XXTouch Elite TS" = "XXTouch Elite TS";
 
 /* No comment provided by engineer. */
 "You need to rebuild the icon cache in TrollStore to apply changes." = "你需要在 TrollStore 中重建图标缓存以应用更改。";
@@ -393,3 +393,7 @@
 /* Plug-in author */
 "Author" = "作者";
 "Not specified by the plug-in" = "插件未标注";
+
+/* 插件路径写法 */
+"Plug-in Path Style" = "插件路径写法";
+"How the plug-in path is written into the app. Both point at the same file, but a few apps only accept one of them. If a plug-in is injected yet never loads, try the other option." = "决定插件路径以哪种形式写入 App。两者指向同一个文件，但个别 App 只认其中一种；若插件已注入却不加载，换另一种试试。";
