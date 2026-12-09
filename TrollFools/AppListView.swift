@@ -210,9 +210,6 @@ struct AppListView: View {
             .onReceive(searchViewModel.$searchScopeIndex) {
                 appList.activeScope = Scope(rawValue: $0) ?? .all
             }
-            .introspect(.list, on: .iOS(.v14, .v15, .v16, .v17, .v18)) { scrollView in
-                searchViewModel.attachRowlessSwipe(to: scrollView)
-            }
             .introspect(.viewController, on: .iOS(.v14, .v15, .v16, .v17, .v18)) { viewController in
                 viewController.navigationItem.hidesSearchBarWhenScrolling = true
                 if searchViewModel.searchController == nil {
@@ -230,7 +227,36 @@ struct AppListView: View {
                     }()
                     searchViewModel.searchController = viewController.navigationItem.searchController
                 }
+
+                // The list is not in the hierarchy yet at this point on every OS version, so
+                // try again on the next runloop tick. `attachRowlessSwipe` is idempotent.
+                DispatchQueue.main.async {
+                    guard let scrollView = Self.listScrollView(in: viewController.view) else { return }
+                    searchViewModel.attachRowlessSwipe(to: scrollView)
+                }
             }
+            .onViewWillAppear { viewController in
+                DispatchQueue.main.async {
+                    guard let scrollView = Self.listScrollView(in: viewController.view) else { return }
+                    searchViewModel.attachRowlessSwipe(to: scrollView)
+                }
+            }
+    }
+
+    /// First table or collection view in the hierarchy — SwiftUI's List backing store.
+    static func listScrollView(in view: UIView) -> UIScrollView? {
+        if let tableView = view as? UITableView {
+            return tableView
+        }
+        if let collectionView = view as? UICollectionView {
+            return collectionView
+        }
+        for subview in view.subviews {
+            if let found = listScrollView(in: subview) {
+                return found
+            }
+        }
+        return nil
     }
 
     var listView: some View {
