@@ -197,7 +197,7 @@ struct PlugInCell: View {
             .disabled(!isFilzaInstalled)
         }
         .sheet(isPresented: $isShowingDetails) {
-            PlugInDetailView(plugIn: plugIn, appID: ejectList.app.bid)
+            PlugInDetailView(plugIn: plugIn, appID: ejectList.app.bid, appURL: ejectList.app.url)
         }
     }
 
@@ -221,11 +221,57 @@ private func plugInIconName(_ url: URL) -> String {
     }
 }
 
+// MARK: - Read-only framework catalogue
+
+struct FrameworkCatalogueView: View {
+    let appURL: URL
+    @State private var frameworks: [URL] = []
+    @State private var status = "正在读取…"
+
+    var body: some View {
+        List {
+            Section(footer: Text("这里只查看框架信息，不改变插件位置、注入目标或加载方式。")) {
+                if frameworks.isEmpty { Text(status).foregroundColor(.secondary) }
+                ForEach(frameworks, id: \.path) { url in
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(url.lastPathComponent).font(.headline)
+                        if let bundle = Bundle(url: url) {
+                            if let identifier = bundle.bundleIdentifier {
+                                Text(identifier).font(.caption).foregroundColor(.secondary)
+                            }
+                            if let version = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
+                                Text("版本：\(version)").font(.caption)
+                            }
+                        }
+                        Text("Frameworks/" + url.lastPathComponent)
+                            .font(.caption).foregroundColor(.secondary)
+                        Button("复制框架路径") { UIPasteboard.general.string = url.path }
+                            .buttonStyle(.borderless)
+                    }.padding(.vertical, 4)
+                }
+            }
+        }
+        .navigationBarTitle("框架信息（只读）", displayMode: .inline)
+        .onAppear {
+            let directory = appURL.appendingPathComponent("Frameworks", isDirectory: true)
+            do {
+                frameworks = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+                    .filter { $0.pathExtension.lowercased() == "framework" }
+                    .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+                status = "未找到 Frameworks 目录下的框架"
+            } catch {
+                status = FileManager.default.fileExists(atPath: directory.path) ? "无法读取框架目录" : "此应用没有 Frameworks 目录"
+            }
+        }
+    }
+}
+
 // MARK: - Details
 
 struct PlugInDetailView: View {
     let plugIn: InjectedPlugIn
     let appID: String
+    let appURL: URL
     @State private var aliasDraft = ""
     @State private var noteDraft = ""
     @State private var annotationMessage = ""
@@ -256,6 +302,12 @@ struct PlugInDetailView: View {
                         }
                     }
                     .padding(.vertical, 2)
+                }
+
+                Section {
+                    NavigationLink(destination: FrameworkCatalogueView(appURL: appURL)) {
+                        Label("查看应用框架（只读）", systemImage: "shippingbox")
+                    }
                 }
 
                 Section(header: Text("别名与备注"), footer: Text("仅保存在本机。同一应用内同名插件更新后沿用；文件改名后需重新填写。同名文件不一定是同一插件，请确认后沿用。")) {
