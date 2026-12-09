@@ -8,7 +8,7 @@
 import CocoaLumberjackSwift
 import SwiftUI
 
-struct InjectView: View {
+struct InjectContent: View {
     struct SuccessPayload {
         let logFileURL: URL?
         let didUseFallback: Bool
@@ -180,28 +180,9 @@ struct InjectView: View {
 
 // MARK: - Advanced Injection
 
-/// 开启「高级注入」后多出来的一步：先问插件注到哪个二进制，再真正开始注入。
+/// 每个插件选一个宿主，选完再交给 `InjectContent` 真正注入。
 ///
-/// 关掉时这里原样转发给 `InjectView`，行为和老版本完全一致——不改变任何现有
-/// 用户的注入结果。
-struct InjectEntryView: View {
-    let app: App
-    let urlList: [URL]
-
-    init(_ app: App, urlList: [URL]) {
-        self.app = app
-        self.urlList = urlList
-    }
-
-    var body: some View {
-        if InjectorV3.advancedInjectionEnabled(for: app.bid) {
-            InjectTargetView(app, urlList: urlList)
-        } else {
-            InjectView(app, urlList: urlList)
-        }
-    }
-}
-
+/// Smart Mode 记过选择时直接跳过这一页，所以同一个插件只有第一次会问。
 struct InjectTargetView: View {
     let app: App
     let urlList: [URL]
@@ -235,7 +216,7 @@ struct InjectTargetView: View {
 
     var body: some View {
         if isInjecting {
-            InjectView(app, urlList: urlList, hostPreferences: hostPreferences)
+            InjectContent(app, urlList: urlList, hostPreferences: hostPreferences)
         } else {
             pickerContent
         }
@@ -375,6 +356,27 @@ struct InjectTargetView: View {
             return true
         default:
             return false
+        }
+    }
+}
+
+/// 注入入口。开着「高级注入」就先问一句注到哪个二进制，否则原样走老路径。
+///
+/// 名字保持不变，所以 AppListView / OptionView / 选择器模式的调用方都不用改。
+struct InjectView: View {
+    let app: App
+    let urlList: [URL]
+
+    init(_ app: App, urlList: [URL]) {
+        self.app = app
+        self.urlList = urlList
+    }
+
+    var body: some View {
+        if InjectorV3.advancedInjectionEnabled(for: app.bid) {
+            InjectTargetView(app, urlList: urlList)
+        } else {
+            InjectContent(app, urlList: urlList)
         }
     }
 }
