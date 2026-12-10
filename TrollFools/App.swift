@@ -22,6 +22,8 @@ final class App: ObservableObject {
     @Published var isAllowedToAttachOrDetach: Bool
     @Published var isInjected: Bool
     @Published var hasPersistedAssets: Bool
+    /// 镜像 `AdvancedInjection-<bid>`，用于左滑开关的即时状态显示。
+    @Published var isAdvancedInjectionEnabled: Bool
 
     lazy var icon: UIImage? = UIImage._applicationIconImage(forBundleIdentifier: bid, format: 0, scale: 3.0)
     var alternateIcon: UIImage?
@@ -56,6 +58,7 @@ final class App: ObservableObject {
         self.isAllowedToAttachOrDetach = type == "User" && InjectorV3.main.isAllowedToAttachOrDetachMetadataInBundle(url)
         self.isInjected = InjectorV3.main.checkIsInjectedAppBundle(url)
         self.hasPersistedAssets = InjectorV3.main.hasPersistedAssets(bid: bid)
+        self.isAdvancedInjectionEnabled = InjectorV3.advancedInjectionEnabled(for: bid)
         self.alternateIcon = alternateIcon
         self.isAdvertisement = isAdvertisement
         self.latinName = name
@@ -78,6 +81,11 @@ final class App: ObservableObject {
     private func _reload() {
         reloadDetachedStatus()
         reloadInjectedStatus()
+        reloadAdvancedInjectionStatus()
+    }
+
+    private func reloadAdvancedInjectionStatus() {
+        self.isAdvancedInjectionEnabled = InjectorV3.advancedInjectionEnabled(for: bid)
     }
 
     private func reloadDetachedStatus() {

@@ -89,6 +89,8 @@ struct SettingsView: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button {
+                        // 让列表行同步「高级注入」的新状态，否则左滑开关会显示旧值。
+                        app.reload()
                         viewControllerHost.viewController?.dismiss(animated: true)
                     } label: {
                         Text(NSLocalizedString("Done", comment: ""))

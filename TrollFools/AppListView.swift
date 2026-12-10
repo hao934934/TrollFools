@@ -509,6 +509,22 @@ struct AppListView: View {
             }
             .tint(.orange)
 
+            // 左滑直接切换「高级注入」，省掉进详情页 → 高级选项 → 开关这三步。
+            // 只写 UserDefaults，再让 App 重新读一次状态，不碰注入流程本身。
+            Button {
+                UserDefaults.standard.set(
+                    !app.isAdvancedInjectionEnabled,
+                    forKey: InjectorV3.advancedInjectionStorageKey(for: app.bid)
+                )
+                app.reload()
+            } label: {
+                Label(
+                    NSLocalizedString("Advanced Injection", comment: ""),
+                    systemImage: app.isAdvancedInjectionEnabled ? "checkmark.circle" : "circle"
+                )
+            }
+            .tint(app.isAdvancedInjectionEnabled ? Color.purple : Color.gray)
+
             if app.hasPersistedAssets {
                 Button {
                     appList.reinjectSingleWithPresetHost(app)
