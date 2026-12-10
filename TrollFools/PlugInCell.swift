@@ -61,7 +61,7 @@ struct PlugInCell: View {
     private var displayName: String { annotation.alias.isEmpty ? plugIn.url.lastPathComponent : annotation.alias }
     @State private var versionLabel: String?
     @State private var versionHistory: [PlugInVersionObservation] = []
-    @State private var injectionHost: PlugInInjectionHost?
+    @State private var injectionStatus: PlugInInjectionStatus?
 
     let plugIn: InjectedPlugIn
 
@@ -86,7 +86,7 @@ struct PlugInCell: View {
         HStack(spacing: 12) {
             // 框架注入的行左边挂一根紫色竖条，扫一眼就能和主程序注入区分开。
             RoundedRectangle(cornerRadius: 2)
-                .fill(injectionHost?.isAdvanced == true ? Color.purple : Color.clear)
+                .fill(injectionStatus?.host.isAdvanced == true ? Color.purple : Color.clear)
                 .frame(width: 3)
                 .padding(.vertical, 4)
 
@@ -109,8 +109,8 @@ struct PlugInCell: View {
                             .font(.headline)
                             .lineLimit(2)
                     }
-                    if let host = injectionHost {
-                        PlugInHostBadge(host: host)
+                    if let status = injectionStatus {
+                        PlugInHostBadge(host: status.host)
                     }
                     if !annotation.alias.isEmpty {
                         Text(plugIn.url.lastPathComponent).font(.caption).foregroundColor(.secondary)
@@ -162,11 +162,11 @@ struct PlugInCell: View {
             DispatchQueue.global(qos: .utility).async {
                 let details = PlugInInspector.inspect(url)
                 let history = PlugInVersionHistory.observe(url, details: details)
-                let host = PlugInHostResolver.resolve(appURL: appURL, appID: appID, plugInName: url.lastPathComponent)
+                let status = PlugInHostResolver.resolve(appURL: appURL, appID: appID, plugInName: url.lastPathComponent)
                 DispatchQueue.main.async {
                     versionLabel = details.version
                     versionHistory = history
-                    injectionHost = host
+                    injectionStatus = status
                 }
             }
         }
@@ -294,7 +294,9 @@ struct PlugInDetailView: View {
     @Environment(\.presentationMode) private var presentationMode
     @State private var details: PlugInDetails?
     @State private var isCopied = false
-    @State private var injectionHost: PlugInInjectionHost?
+    @State private var injectionStatus: PlugInInjectionStatus?
+    @State private var isLocating = false
+    @State private var locatedHosts: [String]?
 
     var body: some View {
         NavigationView {
@@ -320,7 +322,8 @@ struct PlugInDetailView: View {
                 }
 
                 Section(header: Text("注入位置"), footer: Text("「框架注入」表示插件没有写进主程序，而是落在 Frameworks 目录下的某个框架里。卸载时会连同这份记录一起清掉。")) {
-                    if let host = injectionHost {
+                    if let status = injectionStatus {
+                        let host = status.host
                         HStack(spacing: 8) {
                             Image(systemName: host.symbolName)
                                 .foregroundColor(host.tint)
@@ -328,7 +331,7 @@ struct PlugInDetailView: View {
                                 .foregroundColor(host.isAdvanced ? host.tint : .primary)
                             Spacer(minLength: 8)
                             if host.isAdvanced {
-                                Text("高级注入")
+                                Text("框架注入")
                                     .font(.caption2)
                                     .fontWeight(.semibold)
                                     .padding(.horizontal, 6)
@@ -338,6 +341,27 @@ struct PlugInDetailView: View {
                             }
                         }
                         .font(.subheadline)
+
+                        Text(status.reason)
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+
+                        if host.isAdvanced, case .framework(let name) = host, name.isEmpty {
+                            Button {
+                                locate()
+                            } label: {
+                                HStack(spacing: 6) {
+                                    if isLocating {
+                                        ProgressView()
+                                    } else {
+                                        Image(systemName: "magnifyingglass")
+                                    }
+                                    Text(locateTitle)
+                                }
+                                .font(.subheadline)
+                            }
+                            .disabled(isLocating)
+                        }
                     } else {
                         HStack(spacing: 10) {
                             ProgressView()
@@ -545,6 +569,37 @@ struct PlugInDetailView: View {
         value ? NSLocalizedString("Yes", comment: "") : NSLocalizedString("No", comment: "")
     }
 
+    private var locateTitle: String {
+        if isLocating { return "正在扫描 Frameworks…" }
+        if let hosts = locatedHosts {
+            return hosts.isEmpty
+                ? "扫完了，Frameworks 里没找到它"
+                : "实际宿主：" + hosts.joined(separator: "、")
+        }
+        return "定位具体框架"
+    }
+
+    private func locate() {
+        guard !isLocating else { return }
+        isLocating = true
+
+        let url = plugIn.url
+        let appURL = self.appURL
+        DispatchQueue.global(qos: .userInitiated).async {
+            let hosts = PlugInHostResolver.locateFrameworkHosts(of: url.lastPathComponent, in: appURL)
+            DispatchQueue.main.async {
+                self.isLocating = false
+                self.locatedHosts = hosts
+                if let first = hosts.first {
+                    self.injectionStatus = PlugInInjectionStatus(
+                        host: .framework(first),
+                        reason: "扫描 Frameworks 目录后，这个插件的加载命令出现在 \(first) 里。"
+                    )
+                }
+            }
+        }
+    }
+
     private func load() {
         guard details == nil else { return }
 
@@ -553,10 +608,10 @@ struct PlugInDetailView: View {
         let appID = self.appID
         DispatchQueue.global(qos: .userInitiated).async {
             let result = PlugInInspector.inspect(url)
-            let host = PlugInHostResolver.resolve(appURL: appURL, appID: appID, plugInName: url.lastPathComponent)
+            let status = PlugInHostResolver.resolve(appURL: appURL, appID: appID, plugInName: url.lastPathComponent)
             DispatchQueue.main.async {
                 self.details = result
-                self.injectionHost = host
+                self.injectionStatus = status
             }
         }
     }
@@ -575,9 +630,9 @@ struct PlugInDetailView: View {
 
 /// 插件被写进了哪个二进制。
 ///
-/// 「高级注入」指的是不注主程序、而落到 `Frameworks/` 下的某个框架上，例如
-/// HBB 这种会按自己被注在哪里来决定功能开关的插件。列表里以前只有文件名和
-/// 时间，两种注入结果长得一模一样，只能进详情页猜。
+/// 除了主程序，注入器还可以把插件写进 `Frameworks/` 下的某个框架（HBB 这类插件
+/// 会按自己被注在哪里决定功能开关）。列表里以前只有文件名和时间，两种结果长得
+/// 一模一样，只能进详情页猜。
 enum PlugInInjectionHost: Equatable {
     case mainExecutable
     /// 具体框架名；空字符串表示只知道「不是主程序」。
@@ -611,7 +666,7 @@ enum PlugInInjectionHost: Equatable {
     var shortTitle: String {
         switch self {
         case .mainExecutable: return "主程序"
-        case .framework: return "框架注入"
+        case .framework(let name): return name.isEmpty ? "框架注入" : "框架"
         case .appBundle: return "资源包"
         case .unknown: return "宿主未知"
         }
@@ -620,54 +675,104 @@ enum PlugInInjectionHost: Equatable {
     var detailTitle: String {
         switch self {
         case .mainExecutable:
-            return NSLocalizedString("Main executable", comment: "")
+            return "主程序"
         case .framework(let name):
-            return name.isEmpty
-                ? NSLocalizedString("A framework under Frameworks/", comment: "")
-                : String(format: NSLocalizedString("Framework · %@", comment: ""), name)
+            return name.isEmpty ? "Frameworks 下的某个框架" : "框架 · \(name)"
         case .appBundle:
-            return NSLocalizedString("Application bundle (copied, not injected)", comment: "")
+            return "应用资源包（只复制，不写二进制）"
         case .unknown:
-            return NSLocalizedString("Not determined", comment: "")
+            return "未能判断"
         }
     }
+}
+
+/// 宿主判定结果，附带一句「凭什么这么判断」，省得用户以为标错了。
+struct PlugInInjectionStatus: Equatable {
+    let host: PlugInInjectionHost
+    let reason: String
 }
 
 enum PlugInHostResolver {
     private static let lock = NSLock()
     /// 主程序的 load command 只跟二进制本身有关，注入后 mtime 会变，缓存自然失效。
-    private static var dependencyCache: [String: (stamp: Date?, names: Set<String>?)] = [:]
+    private static var cache: [String: (stamp: Date?, info: MainExecutableInfo?)] = [:]
 
-    static func resolve(appURL: URL, appID: String, plugInName: String) -> PlugInInjectionHost {
+    private struct MainExecutableInfo {
+        let dependencies: Set<String>
+        let isEncrypted: Bool
+    }
+
+    static func resolve(appURL: URL, appID: String, plugInName: String) -> PlugInInjectionStatus {
         if plugInName.lowercased().hasSuffix(".bundle") {
-            return .appBundle
+            return PlugInInjectionStatus(host: .appBundle, reason: "资源包只复制到应用根目录，不写进任何二进制。")
         }
 
-        let dependencies = mainExecutableDependencies(appURL: appURL)
-        if let dependencies, dependencies.contains(where: { matches($0, plugInName: plugInName) }) {
-            return .mainExecutable
+        let info = mainExecutableInfo(appURL: appURL)
+        if let info, info.dependencies.contains(where: { matches($0, plugInName: plugInName) }) {
+            return PlugInInjectionStatus(host: .mainExecutable, reason: "主程序自己的加载命令里就有这个插件。")
         }
 
-        // `.inject-hosts.json` 只记非默认宿主，所以命中即代表用户指定过框架。
+        // `.inject-hosts.json` 只记非默认宿主，命中即代表用户指定过框架。
         switch InjectorV3.storedHostPreferences(bid: appID)[plugInName] {
         case .liteFamily:
-            return .framework(InjectorV3.liteFamilyDisplayName(in: appURL))
+            let name = InjectorV3.liteFamilyDisplayName(in: appURL)
+            return PlugInInjectionStatus(host: .framework(name), reason: "注入时选的是 \(name)，记录在 .inject-hosts.json 里。")
         case .named(let name):
-            return .framework(name)
+            return PlugInInjectionStatus(host: .framework(name), reason: "注入时选的是 \(name)，记录在 .inject-hosts.json 里。")
         case .standard, .none:
             break
         }
 
-        // 主程序读到了却没这条 load command：插件在别处。自动策略在主程序加密时
-        // 会挑一个直接链接的框架，那种情况没有记录，只能报个大概。
-        if dependencies != nil {
-            return .framework("")
+        if let info {
+            let reason = info.isEncrypted
+                ? "主程序已加密、写不进去，注入器自动挑了一个它直接链接的框架。想指定具体框架，重新注入时手动选一次宿主即可。"
+                : "主程序里没有这个插件的加载命令，说明它被写到了 Frameworks 下的某个框架。"
+            return PlugInInjectionStatus(host: .framework(""), reason: reason)
         }
 
-        return .unknown
+        return PlugInInjectionStatus(host: .unknown, reason: "读不到主程序，无法判断。通常是没有该 App 的读取权限。")
     }
 
-    private static func mainExecutableDependencies(appURL: URL) -> Set<String>? {
+    /// 详情页按需调用：逐个读 `Frameworks/` 下的二进制，找出真正带着这个插件的那个。
+    /// 只在「知道是框架、不知道是哪个」时才触发，不会拖慢列表。
+    static func locateFrameworkHosts(of plugInName: String, in appURL: URL) -> [String] {
+        let frameworksURL = appURL.appendingPathComponent("Frameworks", isDirectory: true)
+        guard let entries = try? FileManager.default.contentsOfDirectory(
+            at: frameworksURL,
+            includingPropertiesForKeys: [.isDirectoryKey]
+        ) else {
+            return []
+        }
+
+        var executables: [URL] = []
+        for entry in entries {
+            switch entry.pathExtension.lowercased() {
+            case "dylib":
+                executables.append(entry)
+            case "framework":
+                if let executable = Bundle(url: entry)?.executableURL {
+                    executables.append(executable)
+                }
+            default:
+                break
+            }
+        }
+
+        var hosts: [String] = []
+        for executable in executables {
+            let details = PlugInInspector.inspect(executable)
+            guard details.dependencies.contains(where: { matches($0, plugInName: plugInName) }) else { continue }
+            let name = executable.path.contains(".framework/")
+                ? executable.deletingLastPathComponent().lastPathComponent
+                : executable.lastPathComponent
+            if !hosts.contains(name) {
+                hosts.append(name)
+            }
+        }
+        return hosts
+    }
+
+    private static func mainExecutableInfo(appURL: URL) -> MainExecutableInfo? {
         guard let bundle = Bundle(url: appURL),
               let executable = bundle.executableURL
         else {
@@ -679,21 +784,23 @@ enum PlugInHostResolver {
         let cacheKey = executable.path
 
         lock.lock()
-        if let cached = dependencyCache[cacheKey], cached.stamp == stamp {
+        if let cached = cache[cacheKey], cached.stamp == stamp {
             lock.unlock()
-            return cached.names
+            return cached.info
         }
         lock.unlock()
 
         let details = PlugInInspector.inspect(executable)
         // 连架构都读不出来，说明没权限或者不是 Mach-O，不能据此判断「不在主程序里」。
-        let names: Set<String>? = details.architectures.isEmpty ? nil : Set(details.dependencies)
+        let info: MainExecutableInfo? = details.architectures.isEmpty
+            ? nil
+            : MainExecutableInfo(dependencies: Set(details.dependencies), isEncrypted: details.isEncrypted)
 
         lock.lock()
-        dependencyCache[cacheKey] = (stamp, names)
+        cache[cacheKey] = (stamp, info)
         lock.unlock()
 
-        return names
+        return info
     }
 
     /// `@executable_path/Frameworks/Foo.dylib`、`@rpath/Foo.framework/Foo` 都要认。
