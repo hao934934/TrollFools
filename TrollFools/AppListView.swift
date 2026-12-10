@@ -299,14 +299,15 @@ struct AppListView: View {
                     Button {
                         requestsAdvancedInjection.toggle()
                     } label: {
+                        // iOS 14.0 的部署目标下不能用 .labelStyle(.titleAndIcon)（14.5+）
+                        // 和 Button.tint(_:)（16.0+），颜色走 foregroundColor。
                         Label(
                             NSLocalizedString("Advanced Injection", comment: ""),
                             systemImage: requestsAdvancedInjection ? "checkmark.circle.fill" : "slider.horizontal.3"
                         )
                         .font(.caption)
-                        .labelStyle(.titleAndIcon)
+                        .foregroundColor(requestsAdvancedInjection ? Color.purple : Color.accentColor)
                     }
-                    .tint(requestsAdvancedInjection ? Color.purple : Color.accentColor)
                 }
             }
         }
