@@ -61,6 +61,7 @@ struct PlugInCell: View {
     private var displayName: String { annotation.alias.isEmpty ? plugIn.url.lastPathComponent : annotation.alias }
     @State private var versionLabel: String?
     @State private var versionHistory: [PlugInVersionObservation] = []
+    @State private var injectionHost: PlugInInjectionHost?
 
     let plugIn: InjectedPlugIn
 
@@ -83,6 +84,12 @@ struct PlugInCell: View {
 
     var body: some View {
         HStack(spacing: 12) {
+            // 框架注入的行左边挂一根紫色竖条，扫一眼就能和主程序注入区分开。
+            RoundedRectangle(cornerRadius: 2)
+                .fill(injectionHost?.isAdvanced == true ? Color.purple : Color.clear)
+                .frame(width: 3)
+                .padding(.vertical, 4)
+
             HStack(spacing: 12) {
                 if verticalSizeClass == .compact {
                     Image(systemName: iconName)
@@ -101,6 +108,9 @@ struct PlugInCell: View {
                         Text(displayName)
                             .font(.headline)
                             .lineLimit(2)
+                    }
+                    if let host = injectionHost {
+                        PlugInHostBadge(host: host)
                     }
                     if !annotation.alias.isEmpty {
                         Text(plugIn.url.lastPathComponent).font(.caption).foregroundColor(.secondary)
@@ -147,12 +157,16 @@ struct PlugInCell: View {
         .onAppear {
             isEnabled = plugIn.isEnabled
             let url = plugIn.url
+            let appURL = ejectList.app.url
+            let appID = ejectList.app.bid
             DispatchQueue.global(qos: .utility).async {
                 let details = PlugInInspector.inspect(url)
                 let history = PlugInVersionHistory.observe(url, details: details)
+                let host = PlugInHostResolver.resolve(appURL: appURL, appID: appID, plugInName: url.lastPathComponent)
                 DispatchQueue.main.async {
                     versionLabel = details.version
                     versionHistory = history
+                    injectionHost = host
                 }
             }
         }
@@ -280,6 +294,7 @@ struct PlugInDetailView: View {
     @Environment(\.presentationMode) private var presentationMode
     @State private var details: PlugInDetails?
     @State private var isCopied = false
+    @State private var injectionHost: PlugInInjectionHost?
 
     var body: some View {
         NavigationView {
@@ -302,6 +317,34 @@ struct PlugInDetailView: View {
                         }
                     }
                     .padding(.vertical, 2)
+                }
+
+                Section(header: Text("注入位置"), footer: Text("「框架注入」表示插件没有写进主程序，而是落在 Frameworks 目录下的某个框架里。卸载时会连同这份记录一起清掉。")) {
+                    if let host = injectionHost {
+                        HStack(spacing: 8) {
+                            Image(systemName: host.symbolName)
+                                .foregroundColor(host.tint)
+                            Text(host.detailTitle)
+                                .foregroundColor(host.isAdvanced ? host.tint : .primary)
+                            Spacer(minLength: 8)
+                            if host.isAdvanced {
+                                Text("高级注入")
+                                    .font(.caption2)
+                                    .fontWeight(.semibold)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .foregroundColor(.white)
+                                    .background(Capsule().fill(host.tint))
+                            }
+                        }
+                        .font(.subheadline)
+                    } else {
+                        HStack(spacing: 10) {
+                            ProgressView()
+                            Text(NSLocalizedString("Reading…", comment: ""))
+                                .foregroundColor(.secondary)
+                        }
+                    }
                 }
 
                 Section {
@@ -506,10 +549,14 @@ struct PlugInDetailView: View {
         guard details == nil else { return }
 
         let url = plugIn.url
+        let appURL = self.appURL
+        let appID = self.appID
         DispatchQueue.global(qos: .userInitiated).async {
             let result = PlugInInspector.inspect(url)
+            let host = PlugInHostResolver.resolve(appURL: appURL, appID: appID, plugInName: url.lastPathComponent)
             DispatchQueue.main.async {
                 self.details = result
+                self.injectionHost = host
             }
         }
     }
@@ -521,5 +568,164 @@ struct PlugInDetailView: View {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
             self.isCopied = false
         }
+    }
+}
+
+// MARK: - Injection host
+
+/// 插件被写进了哪个二进制。
+///
+/// 「高级注入」指的是不注主程序、而落到 `Frameworks/` 下的某个框架上，例如
+/// HBB 这种会按自己被注在哪里来决定功能开关的插件。列表里以前只有文件名和
+/// 时间，两种注入结果长得一模一样，只能进详情页猜。
+enum PlugInInjectionHost: Equatable {
+    case mainExecutable
+    /// 具体框架名；空字符串表示只知道「不是主程序」。
+    case framework(String)
+    case appBundle
+    case unknown
+
+    var isAdvanced: Bool {
+        if case .framework = self { return true }
+        return false
+    }
+
+    var symbolName: String {
+        switch self {
+        case .mainExecutable: return "app"
+        case .framework: return "shippingbox.fill"
+        case .appBundle: return "archivebox.fill"
+        case .unknown: return "questionmark.circle"
+        }
+    }
+
+    var tint: Color {
+        switch self {
+        case .mainExecutable: return Color.secondary
+        case .framework: return Color.purple
+        case .appBundle: return Color.blue
+        case .unknown: return Color.orange
+        }
+    }
+
+    var shortTitle: String {
+        switch self {
+        case .mainExecutable: return "主程序"
+        case .framework: return "框架注入"
+        case .appBundle: return "资源包"
+        case .unknown: return "宿主未知"
+        }
+    }
+
+    var detailTitle: String {
+        switch self {
+        case .mainExecutable:
+            return NSLocalizedString("Main executable", comment: "")
+        case .framework(let name):
+            return name.isEmpty
+                ? NSLocalizedString("A framework under Frameworks/", comment: "")
+                : String(format: NSLocalizedString("Framework · %@", comment: ""), name)
+        case .appBundle:
+            return NSLocalizedString("Application bundle (copied, not injected)", comment: "")
+        case .unknown:
+            return NSLocalizedString("Not determined", comment: "")
+        }
+    }
+}
+
+enum PlugInHostResolver {
+    private static let lock = NSLock()
+    /// 主程序的 load command 只跟二进制本身有关，注入后 mtime 会变，缓存自然失效。
+    private static var dependencyCache: [String: (stamp: Date?, names: Set<String>?)] = [:]
+
+    static func resolve(appURL: URL, appID: String, plugInName: String) -> PlugInInjectionHost {
+        if plugInName.lowercased().hasSuffix(".bundle") {
+            return .appBundle
+        }
+
+        let dependencies = mainExecutableDependencies(appURL: appURL)
+        if let dependencies, dependencies.contains(where: { matches($0, plugInName: plugInName) }) {
+            return .mainExecutable
+        }
+
+        // `.inject-hosts.json` 只记非默认宿主，所以命中即代表用户指定过框架。
+        switch InjectorV3.storedHostPreferences(bid: appID)[plugInName] {
+        case .liteFamily:
+            return .framework(InjectorV3.liteFamilyDisplayName(in: appURL))
+        case .named(let name):
+            return .framework(name)
+        case .standard, .none:
+            break
+        }
+
+        // 主程序读到了却没这条 load command：插件在别处。自动策略在主程序加密时
+        // 会挑一个直接链接的框架，那种情况没有记录，只能报个大概。
+        if dependencies != nil {
+            return .framework("")
+        }
+
+        return .unknown
+    }
+
+    private static func mainExecutableDependencies(appURL: URL) -> Set<String>? {
+        guard let bundle = Bundle(url: appURL),
+              let executable = bundle.executableURL
+        else {
+            return nil
+        }
+
+        let stamp = (try? executable.resourceValues(forKeys: [.contentModificationDateKey]))?
+            .contentModificationDate
+        let cacheKey = executable.path
+
+        lock.lock()
+        if let cached = dependencyCache[cacheKey], cached.stamp == stamp {
+            lock.unlock()
+            return cached.names
+        }
+        lock.unlock()
+
+        let details = PlugInInspector.inspect(executable)
+        // 连架构都读不出来，说明没权限或者不是 Mach-O，不能据此判断「不在主程序里」。
+        let names: Set<String>? = details.architectures.isEmpty ? nil : Set(details.dependencies)
+
+        lock.lock()
+        dependencyCache[cacheKey] = (stamp, names)
+        lock.unlock()
+
+        return names
+    }
+
+    /// `@executable_path/Frameworks/Foo.dylib`、`@rpath/Foo.framework/Foo` 都要认。
+    private static func matches(_ dependency: String, plugInName: String) -> Bool {
+        let last = (dependency as NSString).lastPathComponent
+        if last == plugInName { return true }
+        if dependency.hasSuffix("/" + plugInName) { return true }
+        if dependency.contains("/" + plugInName + "/") { return true }
+        return false
+    }
+}
+
+struct PlugInHostBadge: View {
+    let host: PlugInInjectionHost
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: host.symbolName)
+                .font(.system(size: 9, weight: .semibold))
+            Text(host.shortTitle)
+                .font(.system(size: 11, weight: .semibold))
+            if case .framework(let name) = host, !name.isEmpty {
+                Text(name)
+                    .font(.system(size: 11))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 2)
+        .foregroundColor(host.tint)
+        .background(Capsule().fill(host.tint.opacity(host.isAdvanced ? 0.16 : 0.10)))
+        .overlay(Capsule().stroke(host.tint.opacity(host.isAdvanced ? 0.45 : 0.18), lineWidth: 0.7))
     }
 }
