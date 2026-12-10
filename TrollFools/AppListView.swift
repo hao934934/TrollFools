@@ -29,6 +29,10 @@ struct AppListView: View {
 
     @State var latestVersionString: String?
 
+    /// 选择器模式（从「文件」分享 .dylib 打开）专用的「高级注入」开关。
+    /// 只对本次选择生效，不写 UserDefaults，避免分享一次就改掉某个 App 的长期设置。
+    @State var requestsAdvancedInjection = false
+
     @AppStorage("isWarningHidden")
     var isWarningHidden: Bool = false
 
@@ -286,6 +290,23 @@ struct AppListView: View {
                     }
                 }
             }
+
+            // 分享注入时现场决定注入目标：开一下，再点 App 就会先进「注入到」页面。
+            if appList.isSelectorMode {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button {
+                        requestsAdvancedInjection.toggle()
+                    } label: {
+                        Label(
+                            NSLocalizedString("Advanced Injection", comment: ""),
+                            systemImage: requestsAdvancedInjection ? "checkmark.circle.fill" : "slider.horizontal.3"
+                        )
+                        .font(.caption)
+                        .labelStyle(.titleAndIcon)
+                    }
+                    .tint(requestsAdvancedInjection ? Color.purple : Color.accentColor)
+                }
+            }
         }
     }
 
@@ -479,7 +500,7 @@ struct AppListView: View {
     func navigationRow(_ app: App) -> some View {
         NavigationLink {
             if appList.isSelectorMode, let selectorURL = appList.selectorURL {
-                InjectView(app, urlList: [selectorURL])
+                InjectView(app, urlList: [selectorURL], requestsAdvancedInjection: requestsAdvancedInjection)
             } else {
                 OptionView(app)
             }
