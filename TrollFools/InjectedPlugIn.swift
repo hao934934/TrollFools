@@ -504,3 +504,30 @@ enum PlugInInspector {
         return UInt64(high) << 32 | UInt64(low)
     }
 }
+extension PlugInInspector {
+    /// 只读 load command，不统计文件大小、不解析 `__info_plist`。
+    /// 扫描一个 App 的全部框架时，这两步才是真正慢的地方。
+    static func dependencies(of url: URL) -> [String] {
+        let ext = url.pathExtension.lowercased()
+        let machOURL: URL
+        if ext == "framework" || ext == "bundle" {
+            guard let executable = Bundle(url: url)?.executableURL else { return [] }
+            machOURL = executable
+        } else {
+            machOURL = url
+        }
+
+        guard let handle = try? FileHandle(forReadingFrom: machOURL) else { return [] }
+        defer { try? handle.close() }
+
+        let slices = machOSlices(in: handle)
+        guard !slices.isEmpty else { return [] }
+
+        var details = PlugInDetails(url: machOURL)
+        for slice in slices {
+            parse(slice: slice, in: handle, into: &details)
+        }
+        return details.dependencies
+    }
+}
+

@@ -869,33 +869,6 @@ struct PlugInHostBadge: View {
 
 // MARK: - Framework scan
 
-extension PlugInInspector {
-    /// 只读 load command，不统计文件大小、不解析 `__info_plist`。
-    /// 扫描一个 App 的全部框架时，这两步才是真正慢的地方。
-    static func dependencies(of url: URL) -> [String] {
-        let ext = url.pathExtension.lowercased()
-        let machOURL: URL
-        if ext == "framework" || ext == "bundle" {
-            guard let executable = Bundle(url: url)?.executableURL else { return [] }
-            machOURL = executable
-        } else {
-            machOURL = url
-        }
-
-        guard let handle = try? FileHandle(forReadingFrom: machOURL) else { return [] }
-        defer { try? handle.close() }
-
-        let slices = machOSlices(in: handle)
-        guard !slices.isEmpty else { return [] }
-
-        var details = PlugInDetails(url: machOURL)
-        for slice in slices {
-            parse(slice: slice, in: handle, into: &details)
-        }
-        return details.dependencies
-    }
-}
-
 /// 一个 App 的「插件 -> 宿主」映射。打开插件列表时后台扫一次，
 /// 扫完把「自动挑的框架」换成真实名字，结果按 App 缓存在内存里。
 final class PlugInHostMapStore: ObservableObject {
