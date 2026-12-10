@@ -362,6 +362,10 @@ struct InjectTargetView: View {
 
 /// 注入入口。开着「高级注入」就先问一句注到哪个二进制，否则原样走老路径。
 ///
+/// 选择器模式（从「文件」分享 .dylib 打开 TrollFools）例外：那种场景下用户刚选完
+/// 插件，正是唯一能现场决定注入目标的时机，所以总是先给宿主选择页。
+/// 智能模式记过选择时 `InjectTargetView` 会立刻跳过，不会多拦一步。
+///
 /// 名字保持不变，所以 AppListView / OptionView / 选择器模式的调用方都不用改。
 struct InjectView: View {
     let app: App
@@ -373,7 +377,7 @@ struct InjectView: View {
     }
 
     var body: some View {
-        if InjectorV3.advancedInjectionEnabled(for: app.bid) {
+        if InjectorV3.advancedInjectionEnabled(for: app.bid) || app.appList?.isSelectorMode == true {
             InjectTargetView(app, urlList: urlList)
         } else {
             InjectContent(app, urlList: urlList)
