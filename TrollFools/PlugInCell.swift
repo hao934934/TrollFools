@@ -321,7 +321,7 @@ struct PlugInDetailView: View {
                     .padding(.vertical, 2)
                 }
 
-                Section(header: Text("注入位置"), footer: Text("「框架注入」表示插件没有写进主程序，而是落在 Frameworks 目录下的某个框架里。卸载时会连同这份记录一起清掉。")) {
+                Section(header: Text("注入位置"), footer: Text("「高级注入」指插件没有写进主程序，而是落在 Frameworks 目录下的某个框架里，ProtobufLite 与 ProtobufLite3 也算。卸载时会连同这份记录一起清掉。")) {
                     if let status = injectionStatus {
                         let host = status.host
                         HStack(spacing: 8) {
@@ -331,7 +331,7 @@ struct PlugInDetailView: View {
                                 .foregroundColor(host.isAdvanced ? host.tint : .primary)
                             Spacer(minLength: 8)
                             if host.isAdvanced {
-                                Text("框架注入")
+                                Text("高级注入")
                                     .font(.caption2)
                                     .fontWeight(.semibold)
                                     .padding(.horizontal, 6)
@@ -666,7 +666,7 @@ enum PlugInInjectionHost: Equatable {
     var shortTitle: String {
         switch self {
         case .mainExecutable: return "主程序"
-        case .framework(let name): return name.isEmpty ? "框架注入" : "框架"
+        case .framework: return "高级注入"
         case .appBundle: return "资源包"
         case .unknown: return "宿主未知"
         }
@@ -716,9 +716,15 @@ enum PlugInHostResolver {
         switch InjectorV3.storedHostPreferences(bid: appID)[plugInName] {
         case .liteFamily:
             let name = InjectorV3.liteFamilyDisplayName(in: appURL)
-            return PlugInInjectionStatus(host: .framework(name), reason: "注入时选的是 \(name)，记录在 .inject-hosts.json 里。")
+            return PlugInInjectionStatus(
+                host: .framework(name),
+                reason: "这个 App 自带 \(name)，注入页默认就选它——不用你改任何选项。插件写进的是框架而不是主程序，所以归为高级注入。"
+            )
         case .named(let name):
-            return PlugInInjectionStatus(host: .framework(name), reason: "注入时选的是 \(name)，记录在 .inject-hosts.json 里。")
+            return PlugInInjectionStatus(
+                host: .framework(name),
+                reason: "注入时手动选了 \(name)，插件写进的是框架而不是主程序，所以归为高级注入。"
+            )
         case .standard, .none:
             break
         }
@@ -822,8 +828,8 @@ struct PlugInHostBadge: View {
                 .font(.system(size: 9, weight: .semibold))
             Text(host.shortTitle)
                 .font(.system(size: 11, weight: .semibold))
-            if case .framework(let name) = host, !name.isEmpty {
-                Text(name)
+            if case .framework(let name) = host {
+                Text(name.isEmpty ? "自动选择" : name)
                     .font(.system(size: 11))
                     .lineLimit(1)
                     .truncationMode(.middle)
