@@ -55,10 +55,22 @@ struct PlugInCell: View {
     @State var isEnabled: Bool = false
     @State private var isShowingDetails = false
     @ObservedObject private var annotationStore = PlugInAnnotationStore.shared
+    @ObservedObject private var hostStore = PlugInHostMapStore.shared
     private var annotation: PlugInAnnotation {
         annotationStore.read(appID: ejectList.app.bid, fileName: plugIn.url.lastPathComponent)
     }
     private var displayName: String { annotation.alias.isEmpty ? plugIn.url.lastPathComponent : annotation.alias }
+
+    /// 扫描结果回来之前先按「自动挑的框架」显示，回来后换成真实名字。
+    private var resolvedHost: PlugInInjectionHost? {
+        guard let status = injectionStatus else { return nil }
+        if case .framework(let name) = status.host, name.isEmpty,
+           let scanned = hostStore.host(forFile: plugIn.url.lastPathComponent, appID: ejectList.app.bid)
+        {
+            return .framework(scanned)
+        }
+        return status.host
+    }
     @State private var versionLabel: String?
     @State private var versionHistory: [PlugInVersionObservation] = []
     @State private var injectionStatus: PlugInInjectionStatus?
@@ -86,7 +98,7 @@ struct PlugInCell: View {
         HStack(spacing: 12) {
             // 框架注入的行左边挂一根紫色竖条，扫一眼就能和主程序注入区分开。
             RoundedRectangle(cornerRadius: 2)
-                .fill(injectionStatus?.host.isAdvanced == true ? Color.purple : Color.clear)
+                .fill(resolvedHost?.isAdvanced == true ? Color.purple : Color.clear)
                 .frame(width: 3)
                 .padding(.vertical, 4)
 
@@ -109,8 +121,8 @@ struct PlugInCell: View {
                             .font(.headline)
                             .lineLimit(2)
                     }
-                    if let status = injectionStatus {
-                        PlugInHostBadge(host: status.host)
+                    if let host = resolvedHost {
+                        PlugInHostBadge(host: host)
                     }
                     if !annotation.alias.isEmpty {
                         Text(plugIn.url.lastPathComponent).font(.caption).foregroundColor(.secondary)
@@ -159,6 +171,7 @@ struct PlugInCell: View {
             let url = plugIn.url
             let appURL = ejectList.app.url
             let appID = ejectList.app.bid
+            PlugInHostMapStore.shared.ensureLoaded(appID: appID, appURL: appURL)
             DispatchQueue.global(qos: .utility).async {
                 let details = PlugInInspector.inspect(url)
                 let history = PlugInVersionHistory.observe(url, details: details)
@@ -292,6 +305,7 @@ struct PlugInDetailView: View {
     @State private var showAnnotationMessage = false
 
     @Environment(\.presentationMode) private var presentationMode
+    @ObservedObject private var hostStore = PlugInHostMapStore.shared
     @State private var details: PlugInDetails?
     @State private var isCopied = false
     @State private var injectionStatus: PlugInInjectionStatus?
@@ -322,8 +336,7 @@ struct PlugInDetailView: View {
                 }
 
                 Section(header: Text("注入位置"), footer: Text("「高级注入」指插件没有写进主程序，而是落在 Frameworks 目录下的某个框架里，ProtobufLite 与 ProtobufLite3 也算。卸载时会连同这份记录一起清掉。")) {
-                    if let status = injectionStatus {
-                        let host = status.host
+                    if let status = injectionStatus, let host = resolvedHost {
                         HStack(spacing: 8) {
                             Image(systemName: host.symbolName)
                                 .foregroundColor(host.tint)
@@ -506,6 +519,16 @@ struct PlugInDetailView: View {
         }
     }
 
+    private var resolvedHost: PlugInInjectionHost? {
+        guard let status = injectionStatus else { return nil }
+        if case .framework(let name) = status.host, name.isEmpty,
+           let scanned = hostStore.host(forFile: plugIn.url.lastPathComponent, appID: appID)
+        {
+            return .framework(scanned)
+        }
+        return status.host
+    }
+
     private var summaryLine: String {
         var parts: [String] = []
         if let details = details {
@@ -606,6 +629,7 @@ struct PlugInDetailView: View {
         let url = plugIn.url
         let appURL = self.appURL
         let appID = self.appID
+        PlugInHostMapStore.shared.ensureLoaded(appID: appID, appURL: appURL)
         DispatchQueue.global(qos: .userInitiated).async {
             let result = PlugInInspector.inspect(url)
             let status = PlugInHostResolver.resolve(appURL: appURL, appID: appID, plugInName: url.lastPathComponent)
@@ -829,7 +853,7 @@ struct PlugInHostBadge: View {
             Text(host.shortTitle)
                 .font(.system(size: 11, weight: .semibold))
             if case .framework(let name) = host {
-                Text(name.isEmpty ? "自动选择" : name)
+                Text(name.isEmpty ? "自动挑的框架" : name)
                     .font(.system(size: 11))
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -840,5 +864,111 @@ struct PlugInHostBadge: View {
         .foregroundColor(host.tint)
         .background(Capsule().fill(host.tint.opacity(host.isAdvanced ? 0.16 : 0.10)))
         .overlay(Capsule().stroke(host.tint.opacity(host.isAdvanced ? 0.45 : 0.18), lineWidth: 0.7))
+    }
+}
+
+// MARK: - Framework scan
+
+extension PlugInInspector {
+    /// 只读 load command，不统计文件大小、不解析 `__info_plist`。
+    /// 扫描一个 App 的全部框架时，这两步才是真正慢的地方。
+    static func dependencies(of url: URL) -> [String] {
+        let ext = url.pathExtension.lowercased()
+        let machOURL: URL
+        if ext == "framework" || ext == "bundle" {
+            guard let executable = Bundle(url: url)?.executableURL else { return [] }
+            machOURL = executable
+        } else {
+            machOURL = url
+        }
+
+        guard let handle = try? FileHandle(forReadingFrom: machOURL) else { return [] }
+        defer { try? handle.close() }
+
+        let slices = machOSlices(in: handle)
+        guard !slices.isEmpty else { return [] }
+
+        var details = PlugInDetails(url: machOURL)
+        for slice in slices {
+            parse(slice: slice, in: handle, into: &details)
+        }
+        return details.dependencies
+    }
+}
+
+/// 一个 App 的「插件 -> 宿主」映射。打开插件列表时后台扫一次，
+/// 扫完把「自动挑的框架」换成真实名字，结果按 App 缓存在内存里。
+final class PlugInHostMapStore: ObservableObject {
+    static let shared = PlugInHostMapStore()
+
+    @Published private(set) var revision = 0
+
+    private let lock = NSLock()
+    private var maps: [String: [String: String]] = [:]
+    private var loading: Set<String> = []
+
+    func host(forFile name: String, appID: String) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return maps[appID]?[name]
+    }
+
+    func ensureLoaded(appID: String, appURL: URL) {
+        lock.lock()
+        if maps[appID] != nil || loading.contains(appID) {
+            lock.unlock()
+            return
+        }
+        loading.insert(appID)
+        lock.unlock()
+
+        DispatchQueue.global(qos: .utility).async {
+            let map = Self.scan(appURL: appURL)
+            DispatchQueue.main.async {
+                self.lock.lock()
+                self.maps[appID] = map
+                self.loading.remove(appID)
+                self.lock.unlock()
+                self.revision += 1
+            }
+        }
+    }
+
+    /// 把 `Frameworks/` 里每个宿主加载的 dylib 记下来。一个 dylib 被多个宿主加载时取第一个。
+    private static func scan(appURL: URL) -> [String: String] {
+        let frameworksURL = appURL.appendingPathComponent("Frameworks", isDirectory: true)
+        guard let entries = try? FileManager.default.contentsOfDirectory(
+            at: frameworksURL,
+            includingPropertiesForKeys: [.isDirectoryKey]
+        ) else {
+            return [:]
+        }
+
+        var map: [String: String] = [:]
+        for entry in entries {
+            let ext = entry.pathExtension.lowercased()
+            guard ext == "dylib" || ext == "framework" || ext == "bundle" else { continue }
+
+            let displayName: String
+            if ext == "dylib" {
+                displayName = entry.lastPathComponent
+            } else {
+                guard let executable = Bundle(url: entry)?.executableURL else { continue }
+                displayName = executable.deletingLastPathComponent().lastPathComponent
+            }
+
+            for dependency in PlugInInspector.dependencies(of: entry) {
+                let base = (dependency as NSString).lastPathComponent
+                guard !base.isEmpty else { continue }
+                if map[base] == nil {
+                    map[base] = displayName
+                }
+                // `@rpath/Foo.framework/Foo` 这类写法，插件本身叫 Foo.framework。
+                if dependency.contains(".framework/"), map[base + ".framework"] == nil {
+                    map[base + ".framework"] = displayName
+                }
+            }
+        }
+        return map
     }
 }
