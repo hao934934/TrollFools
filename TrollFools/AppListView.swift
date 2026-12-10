@@ -292,8 +292,10 @@ struct AppListView: View {
             }
 
             // 分享注入时现场决定注入目标：开一下，再点 App 就会先进「注入到」页面。
-            if appList.isSelectorMode {
-                ToolbarItem(placement: .navigationBarTrailing) {
+            // 条件写在 ToolbarItem 的内容里，外层不能包 if——iOS 15 的 ToolbarContentBuilder
+            // 还没有条件分支的 conformance。
+            ToolbarItem(placement: .navigationBarTrailing) {
+                if appList.isSelectorMode {
                     Button {
                         requestsAdvancedInjection.toggle()
                     } label: {
