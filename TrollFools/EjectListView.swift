@@ -43,6 +43,17 @@ struct EjectListView: View {
         isEnablingAll || isDisablingAll || isDeletingAll || isTogglingPlugIn
     }
 
+    /// Distinguishes "this app has no plug-ins" from "the filter hides all of them".
+    private var listHeaderText: String {
+        if !ejectList.enabledPlugIns.isEmpty {
+            return NSLocalizedString("Injected Plug-Ins", comment: "")
+        }
+        if ejectList.filter.isFiltering, !ejectList.injectedPlugIns.isEmpty {
+            return "没有符合筛选的插件"
+        }
+        return NSLocalizedString("No Injected Plug-Ins", comment: "")
+    }
+
     init(_ app: App) {
         _ejectList = StateObject(wrappedValue: EjectListModel(app))
         _useWeakReference = AppStorage(wrappedValue: true, "UseWeakReference-\(app.bid)")
@@ -168,9 +179,7 @@ struct EjectListView: View {
                     deletePlugIns(offsets.map { ejectList.enabledPlugIns[$0] })
                 }
             } header: {
-                paddedHeaderFooterText(ejectList.enabledPlugIns.isEmpty
-                    ? NSLocalizedString("No Injected Plug-Ins", comment: "")
-                    : NSLocalizedString("Injected Plug-Ins", comment: ""))
+                paddedHeaderFooterText(listHeaderText)
             } footer: {
                 paddedHeaderFooterText(NSLocalizedString("After the app upgrade, any injected plugins will be disabled. You will need to manually re-enable them.", comment: ""))
             }
@@ -309,6 +318,21 @@ struct EjectListView: View {
 
     @ToolbarContentBuilder
     var toolbarContent: some ToolbarContent {
+        ToolbarItem(placement: .topBarTrailing) {
+            Menu {
+                Picker("筛选", selection: $ejectList.filter.injectionMode) {
+                    ForEach(PlugInInjectionMode.allCases) { mode in
+                        Text(mode.title).tag(mode)
+                    }
+                }
+            } label: {
+                Image(systemName: ejectList.filter.injectionMode == .all
+                    ? "line.3.horizontal.decrease.circle"
+                    : "line.3.horizontal.decrease.circle.fill")
+            }
+            .accessibilityLabel("按注入方式筛选")
+        }
+
         ToolbarItem(placement: .topBarTrailing) {
             if #available(iOS 16.4, *) {
                 ShareLink(

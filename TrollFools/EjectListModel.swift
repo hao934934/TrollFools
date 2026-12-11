@@ -14,21 +14,33 @@ final class EjectListModel: ObservableObject {
 
     @Published var filter = FilterOptions()
     @Published var filteredPlugIns: [InjectedPlugIn] = []
+    /// file name -> host, filled in off the main thread right after `reload()`.
+    @Published private(set) var hostKinds: [String: PlugInInjectionHost] = [:]
 
     @Published var isOkToEnableAll = false
     @Published var isOkToDisableAll = false
 
     @Published var processingPlugIn: InjectedPlugIn?
 
+    private static let injectionModeKey = "PlugInListInjectionMode"
     private var cancellables = Set<AnyCancellable>()
+    private var resolveToken = UUID()
 
     init(_ app: App) {
         self.app = app
+
+        if let raw = UserDefaults.standard.string(forKey: Self.injectionModeKey),
+           let mode = PlugInInjectionMode(rawValue: raw)
+        {
+            filter.injectionMode = mode
+        }
+
         reload()
 
         $filter
             .throttle(for: 0.5, scheduler: DispatchQueue.main, latest: true)
-            .sink { [weak self] _ in
+            .sink { [weak self] filter in
+                UserDefaults.standard.set(filter.injectionMode.rawValue, forKey: Self.injectionModeKey)
                 self?.performFilter()
             }
             .store(in: &cancellables)
@@ -48,6 +60,30 @@ final class EjectListModel: ObservableObject {
             .sorted { $0.url.lastPathComponent.localizedStandardCompare($1.url.lastPathComponent) == .orderedAscending }
 
         performFilter()
+        resolveHosts()
+    }
+
+    /// Resolving a host reads the main binary's load commands and the stored host
+    /// preferences, so it runs once per plug-in in the background. Until it finishes
+    /// the list shows everything instead of flashing empty.
+    private func resolveHosts() {
+        let token = UUID()
+        resolveToken = token
+        let appURL = app.url
+        let appID = app.bid
+        let names = injectedPlugIns.map { $0.url.lastPathComponent }
+
+        DispatchQueue.global(qos: .utility).async {
+            var result: [String: PlugInInjectionHost] = [:]
+            for name in names {
+                result[name] = PlugInHostResolver.resolve(appURL: appURL, appID: appID, plugInName: name).host
+            }
+            DispatchQueue.main.async {
+                guard self.resolveToken == token else { return }
+                self.hostKinds = result
+                self.performFilter()
+            }
+        }
     }
 
     func performFilter() {
@@ -56,6 +92,21 @@ final class EjectListModel: ObservableObject {
         if !filter.searchKeyword.isEmpty {
             filteredPlugIns = filteredPlugIns.filter {
                 $0.url.lastPathComponent.localizedCaseInsensitiveContains(filter.searchKeyword)
+            }
+        }
+
+        switch filter.injectionMode {
+        case .all:
+            break
+        case .advanced:
+            filteredPlugIns = filteredPlugIns.filter { plugIn in
+                guard let host = hostKinds[plugIn.url.lastPathComponent] else { return true }
+                return host.isAdvanced
+            }
+        case .standard:
+            filteredPlugIns = filteredPlugIns.filter { plugIn in
+                guard let host = hostKinds[plugIn.url.lastPathComponent] else { return true }
+                return host == .mainExecutable
             }
         }
 
