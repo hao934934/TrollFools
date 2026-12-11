@@ -199,11 +199,7 @@ struct EjectListView: View {
                     disableAllButton
                         .disabled(shouldDisableActions || !ejectList.isOkToDisableAll)
                         .foregroundColor(shouldDisableActions ? .secondary : .accentColor)
-                }
-            }
 
-            Section {
-                if shouldShowActions {
                     deleteAllButton
                         .disabled(shouldDisableActions)
                         .foregroundColor(shouldDisableActions ? .secondary : Color(.systemRed))

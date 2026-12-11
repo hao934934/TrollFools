@@ -16,6 +16,14 @@ private let gDateFormatter: DateFormatter = {
     return formatter
 }()
 
+/// The locale's medium date style (`2026年12月9日 22:22`) leaves no room for the
+/// version on a compact row, so the summary uses a fixed short pattern.
+private let gCompactDateFormatter: DateFormatter = {
+    let formatter = DateFormatter()
+    formatter.dateFormat = "yyyy/M/d HH:mm"
+    return formatter
+}()
+
 struct PlugInAnnotation: Codable {
     var alias = ""
     var note = ""
@@ -72,8 +80,14 @@ struct PlugInCell: View {
         return status.host
     }
     @State private var versionLabel: String?
-    @State private var versionHistory: [PlugInVersionObservation] = []
     @State private var injectionStatus: PlugInInjectionStatus?
+
+    /// `v1.2.3 · 2026/12/9 22:22`, or just the date when the plug-in carries no version.
+    private var summaryLine: String {
+        let date = gCompactDateFormatter.string(from: plugIn.createdAt)
+        guard let versionLabel, !versionLabel.isEmpty else { return date }
+        return "v\(versionLabel) · \(date)"
+    }
 
     let plugIn: InjectedPlugIn
 
@@ -111,42 +125,45 @@ struct PlugInCell: View {
                         .foregroundColor(.accentColor)
                 }
 
-                VStack(alignment: .leading) {
+                VStack(alignment: .leading, spacing: 2) {
                     if #available(iOS 15, *) {
                         Text(highlightedName)
-                            .font(.headline)
-                            .lineLimit(2)
+                            .font(.subheadline.weight(.semibold))
+                            .lineLimit(1)
                     } else {
                         Text(displayName)
-                            .font(.headline)
-                            .lineLimit(2)
-                    }
-                    if let host = resolvedHost {
-                        PlugInHostBadge(host: host)
-                    }
-                    if !annotation.alias.isEmpty {
-                        Text(plugIn.url.lastPathComponent).font(.caption).foregroundColor(.secondary)
-                    }
-                    if !annotation.note.isEmpty {
-                        Text(annotation.note).font(.caption).foregroundColor(.secondary).lineLimit(2)
+                            .font(.subheadline.weight(.semibold))
+                            .lineLimit(1)
                     }
 
-                    if let versionLabel = versionLabel {
-                        Text("版本：\(versionLabel)")
-                            .font(.subheadline)
-                            .foregroundColor(.secondary)
-                    }
-                    if !versionHistory.isEmpty {
-                        DisclosureGroup("版本记录（首次发现时间）") {
-                            ForEach(versionHistory) { record in
-                                Text("\(record.version) · \(gDateFormatter.string(from: record.observedAt))")
-                                    .font(.caption)
-                            }
+                    // Host badge, version and date share one line so a row stays two
+                    // lines tall even after the host indicator was added.
+                    HStack(spacing: 6) {
+                        if let host = resolvedHost {
+                            PlugInHostBadge(host: host, compact: true)
+                                .layoutPriority(1)
                         }
+                        Spacer(minLength: 4)
+                        Text(summaryLine)
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                            .layoutPriority(2)
                     }
-                    Text(gDateFormatter.string(from: plugIn.createdAt))
-                        .font(.subheadline)
-                        .lineLimit(1)
+
+                    if !annotation.note.isEmpty {
+                        Text(annotation.note)
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                            .lineLimit(1)
+                    }
+                    if !annotation.alias.isEmpty {
+                        Text(plugIn.url.lastPathComponent)
+                            .font(.caption2)
+                            .foregroundColor(.secondary)
+                            .lineLimit(1)
+                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -174,11 +191,12 @@ struct PlugInCell: View {
             PlugInHostMapStore.shared.ensureLoaded(appID: appID, appURL: appURL)
             DispatchQueue.global(qos: .utility).async {
                 let details = PlugInInspector.inspect(url)
-                let history = PlugInVersionHistory.observe(url, details: details)
+                // Keep recording observations, but the history itself now lives in
+                // the details sheet instead of taking a row of its own here.
+                _ = PlugInVersionHistory.observe(url, details: details)
                 let status = PlugInHostResolver.resolve(appURL: appURL, appID: appID, plugInName: url.lastPathComponent)
                 DispatchQueue.main.async {
                     versionLabel = details.version
-                    versionHistory = history
                     injectionStatus = status
                 }
             }
@@ -311,6 +329,7 @@ struct PlugInDetailView: View {
     @State private var injectionStatus: PlugInInjectionStatus?
     @State private var isLocating = false
     @State private var locatedHosts: [String]?
+    @State private var versionHistory: [PlugInVersionObservation] = []
 
     var body: some View {
         NavigationView {
@@ -404,6 +423,26 @@ struct PlugInDetailView: View {
                     Button("清空编辑内容（保存后生效）") {
                         aliasDraft = ""
                         noteDraft = ""
+                    }
+                }
+
+                if versionHistory.count > 1 {
+                    Section(header: Text("版本记录（首次发现时间）")) {
+                        ForEach(versionHistory) { record in
+                            HStack(alignment: .firstTextBaseline) {
+                                Text(record.version)
+                                    .font(.subheadline)
+                                if let build = record.build, !build.isEmpty {
+                                    Text("(\(build))")
+                                        .font(.caption2)
+                                        .foregroundColor(.secondary)
+                                }
+                                Spacer(minLength: 8)
+                                Text(gDateFormatter.string(from: record.observedAt))
+                                    .font(.caption2)
+                                    .foregroundColor(.secondary)
+                            }
+                        }
                     }
                 }
 
@@ -633,9 +672,11 @@ struct PlugInDetailView: View {
         DispatchQueue.global(qos: .userInitiated).async {
             let result = PlugInInspector.inspect(url)
             let status = PlugInHostResolver.resolve(appURL: appURL, appID: appID, plugInName: url.lastPathComponent)
+            let history = PlugInVersionHistory.observe(url, details: result)
             DispatchQueue.main.async {
                 self.details = result
                 self.injectionStatus = status
+                self.versionHistory = history
             }
         }
     }
@@ -845,22 +886,23 @@ enum PlugInHostResolver {
 
 struct PlugInHostBadge: View {
     let host: PlugInInjectionHost
+    var compact = false
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: compact ? 3 : 4) {
             Image(systemName: host.symbolName)
-                .font(.system(size: 9, weight: .semibold))
+                .font(.system(size: compact ? 8 : 9, weight: .semibold))
             Text(host.shortTitle)
-                .font(.system(size: 11, weight: .semibold))
+                .font(.system(size: compact ? 10 : 11, weight: .semibold))
             if case .framework(let name) = host {
                 Text(name.isEmpty ? "自动挑的框架" : name)
-                    .font(.system(size: 11))
+                    .font(.system(size: compact ? 10 : 11))
                     .lineLimit(1)
                     .truncationMode(.middle)
             }
         }
-        .padding(.horizontal, 7)
-        .padding(.vertical, 2)
+        .padding(.horizontal, compact ? 5 : 7)
+        .padding(.vertical, compact ? 1 : 2)
         .foregroundColor(host.tint)
         .background(Capsule().fill(host.tint.opacity(host.isAdvanced ? 0.16 : 0.10)))
         .overlay(Capsule().stroke(host.tint.opacity(host.isAdvanced ? 0.45 : 0.18), lineWidth: 0.7))
