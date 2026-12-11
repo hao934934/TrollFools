@@ -36,7 +36,9 @@ struct EjectListView: View {
     @AppStorage var injectStrategy: InjectorV3.Strategy
 
     var shouldShowActions: Bool {
-        !ejectList.filter.isSearching && !ejectList.filteredPlugIns.isEmpty
+        // 按全量插件判断：默认只看高级注入时，列表可能一条都不剩，
+        // 但「全部启用 / 全部禁用 / 全部卸载」仍然要能用。
+        !ejectList.filter.isSearching && !ejectList.injectedPlugIns.isEmpty
     }
 
     var shouldDisableActions: Bool {
@@ -48,10 +50,26 @@ struct EjectListView: View {
         if !ejectList.enabledPlugIns.isEmpty {
             return NSLocalizedString("Injected Plug-Ins", comment: "")
         }
+        if ejectList.isResolvingHosts, ejectList.filter.injectionMode == .advanced {
+            return "正在识别注入方式…"
+        }
         if ejectList.filter.isFiltering, !ejectList.injectedPlugIns.isEmpty {
             return "没有符合筛选的插件"
         }
         return NSLocalizedString("No Injected Plug-Ins", comment: "")
+    }
+
+    private var listFooterText: String {
+        if ejectList.filter.injectionMode == .advanced,
+           !ejectList.injectedPlugIns.isEmpty,
+           !ejectList.isResolvingHosts
+        {
+            let hidden = ejectList.injectedPlugIns.count - ejectList.filteredPlugIns.count
+            if hidden > 0 {
+                return String(format: "已隐藏 %d 个默认注入的插件，右上角菜单可切换查看。", hidden)
+            }
+        }
+        return NSLocalizedString("After the app upgrade, any injected plugins will be disabled. You will need to manually re-enable them.", comment: "")
     }
 
     init(_ app: App) {
@@ -181,7 +199,7 @@ struct EjectListView: View {
             } header: {
                 paddedHeaderFooterText(listHeaderText)
             } footer: {
-                paddedHeaderFooterText(NSLocalizedString("After the app upgrade, any injected plugins will be disabled. You will need to manually re-enable them.", comment: ""))
+                paddedHeaderFooterText(listFooterText)
             }
 
             if !ejectList.disabledPlugIns.isEmpty {

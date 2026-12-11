@@ -11,7 +11,6 @@ import Foundation
 enum PlugInInjectionMode: String, CaseIterable, Identifiable {
     case all
     case advanced
-    case standard
 
     var id: String { rawValue }
 
@@ -19,14 +18,15 @@ enum PlugInInjectionMode: String, CaseIterable, Identifiable {
         switch self {
         case .all: return "全部插件"
         case .advanced: return "只看高级注入"
-        case .standard: return "只看默认注入"
         }
     }
 }
 
 struct FilterOptions: Hashable {
     var searchKeyword = ""
-    var injectionMode: PlugInInjectionMode = .all
+    /// 默认只看高级注入：自动回落框架的那批不再出现在列表里，
+    /// 需要找它们卸载时，右上角菜单切回「全部插件」。
+    var injectionMode: PlugInInjectionMode = .advanced
 
     var isSearching: Bool { !searchKeyword.isEmpty }
 
