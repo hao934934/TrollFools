@@ -24,9 +24,9 @@ enum PlugInInjectionMode: String, CaseIterable, Identifiable {
 
 struct FilterOptions: Hashable {
     var searchKeyword = ""
-    /// 默认只看高级注入：自动回落框架的那批不再出现在列表里，
-    /// 需要找它们卸载时，右上角菜单切回「全部插件」。
-    var injectionMode: PlugInInjectionMode = .advanced
+    /// 默认列出全部插件；「自动注入」的条目只是不再挂胶囊标签，
+    /// 需要单独查看手动指定宿主的那批时，右上角菜单切到「只看高级注入」。
+    var injectionMode: PlugInInjectionMode = .all
 
     var isSearching: Bool { !searchKeyword.isEmpty }
 

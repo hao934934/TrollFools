@@ -138,12 +138,14 @@ struct PlugInCell: View {
 
                     // Host badge, version and date share one line so a row stays two
                     // lines tall even after the host indicator was added.
+                    // 只有手动指定宿主的才挂「高级注入」胶囊；自动回落到框架的
+                    // 不加标签，免得列表里一半条目都在喊注入方式。
                     HStack(spacing: 6) {
-                        if let host = resolvedHost {
-                            PlugInHostBadge(host: host, isManual: injectionStatus?.isManualHost == true, compact: true)
+                        if let host = resolvedHost, injectionStatus?.isManualHost == true {
+                            PlugInHostBadge(host: host, isManual: true, compact: true)
                                 .layoutPriority(1)
+                            Spacer(minLength: 4)
                         }
-                        Spacer(minLength: 4)
                         Text(summaryLine)
                             .font(.caption2)
                             .foregroundColor(.secondary)
