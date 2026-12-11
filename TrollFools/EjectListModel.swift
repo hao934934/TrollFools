@@ -25,26 +25,19 @@ final class EjectListModel: ObservableObject {
 
     @Published var processingPlugIn: InjectedPlugIn?
 
-    /// Bumped so the v1 value (which defaulted to "all") does not override the new default.
-    private static let injectionModeKey = "PlugInListInjectionModeV2"
+    /// 每次打开都从「只看高级注入」开始，不记用户临时切到「全部插件」的选择，
+    /// 免得下次进来又看到一堆自动注入的条目。
     private var cancellables = Set<AnyCancellable>()
     private var resolveToken = UUID()
 
     init(_ app: App) {
         self.app = app
 
-        if let raw = UserDefaults.standard.string(forKey: Self.injectionModeKey),
-           let mode = PlugInInjectionMode(rawValue: raw)
-        {
-            filter.injectionMode = mode
-        }
-
         reload()
 
         $filter
             .throttle(for: 0.5, scheduler: DispatchQueue.main, latest: true)
-            .sink { [weak self] filter in
-                UserDefaults.standard.set(filter.injectionMode.rawValue, forKey: Self.injectionModeKey)
+            .sink { [weak self] _ in
                 self?.performFilter()
             }
             .store(in: &cancellables)

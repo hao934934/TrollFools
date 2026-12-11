@@ -54,22 +54,37 @@ struct EjectListView: View {
             return "正在识别注入方式…"
         }
         if ejectList.filter.isFiltering, !ejectList.injectedPlugIns.isEmpty {
+            if ejectList.filter.injectionMode == .advanced, ejectList.filter.searchKeyword.isEmpty {
+                return "没有高级注入的插件"
+            }
             return "没有符合筛选的插件"
         }
         return NSLocalizedString("No Injected Plug-Ins", comment: "")
     }
 
-    private var listFooterText: String {
-        if ejectList.filter.injectionMode == .advanced,
-           !ejectList.injectedPlugIns.isEmpty,
-           !ejectList.isResolvingHosts
-        {
-            let hidden = ejectList.injectedPlugIns.count - ejectList.filteredPlugIns.count
-            if hidden > 0 {
-                return String(format: "已隐藏 %d 个默认注入的插件，右上角菜单可切换查看。", hidden)
+    private var hiddenPlugInCount: Int? {
+        guard ejectList.filter.injectionMode == .advanced,
+              !ejectList.isResolvingHosts,
+              !ejectList.injectedPlugIns.isEmpty
+        else { return nil }
+        let hidden = ejectList.injectedPlugIns.count - ejectList.filteredPlugIns.count
+        return hidden > 0 ? hidden : nil
+    }
+
+    @ViewBuilder
+    private var listFooter: some View {
+        if let hidden = hiddenPlugInCount {
+            Button {
+                ejectList.filter.injectionMode = .all
+            } label: {
+                Text(String(format: "已隐藏 %d 个自动注入的插件，点此显示。", hidden))
+                    .font(.footnote)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .buttonStyle(.plain)
+        } else {
+            paddedHeaderFooterText(NSLocalizedString("After the app upgrade, any injected plugins will be disabled. You will need to manually re-enable them.", comment: ""))
         }
-        return NSLocalizedString("After the app upgrade, any injected plugins will be disabled. You will need to manually re-enable them.", comment: "")
     }
 
     init(_ app: App) {
@@ -199,7 +214,7 @@ struct EjectListView: View {
             } header: {
                 paddedHeaderFooterText(listHeaderText)
             } footer: {
-                paddedHeaderFooterText(listFooterText)
+                listFooter
             }
 
             if !ejectList.disabledPlugIns.isEmpty {
