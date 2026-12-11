@@ -110,12 +110,6 @@ struct PlugInCell: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            // 手动指定宿主才挂紫色竖条；自动回落到框架的仍算默认注入，不标紫。
-            RoundedRectangle(cornerRadius: 2)
-                .fill(injectionStatus?.isManualHost == true ? Color.purple : Color.clear)
-                .frame(width: 3)
-                .padding(.vertical, 4)
-
             HStack(spacing: 12) {
                 if verticalSizeClass == .compact {
                     Image(systemName: iconName)
