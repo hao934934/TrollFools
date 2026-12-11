@@ -110,9 +110,9 @@ struct PlugInCell: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            // 框架注入的行左边挂一根紫色竖条，扫一眼就能和主程序注入区分开。
+            // 手动指定宿主才挂紫色竖条；自动回落到框架的仍算默认注入，不标紫。
             RoundedRectangle(cornerRadius: 2)
-                .fill(resolvedHost?.isAdvanced == true ? Color.purple : Color.clear)
+                .fill(injectionStatus?.isManualHost == true ? Color.purple : Color.clear)
                 .frame(width: 3)
                 .padding(.vertical, 4)
 
@@ -140,7 +140,7 @@ struct PlugInCell: View {
                     // lines tall even after the host indicator was added.
                     HStack(spacing: 6) {
                         if let host = resolvedHost {
-                            PlugInHostBadge(host: host, compact: true)
+                            PlugInHostBadge(host: host, isManual: injectionStatus?.isManualHost == true, compact: true)
                                 .layoutPriority(1)
                         }
                         Spacer(minLength: 4)
@@ -354,22 +354,22 @@ struct PlugInDetailView: View {
                     .padding(.vertical, 2)
                 }
 
-                Section(header: Text("注入位置"), footer: Text("「高级注入」指插件没有写进主程序，而是落在 Frameworks 目录下的某个框架里，ProtobufLite 与 ProtobufLite3 也算。卸载时会连同这份记录一起清掉。")) {
+                Section(header: Text("注入位置"), footer: Text("「高级注入」是注入时手动指定了宿主；「自动注入」是注入器按主程序是否加密、链接了哪个框架自己决定的，落点同样可能在 Frameworks 里。卸载时会连同这份记录一起清掉。")) {
                     if let status = injectionStatus, let host = resolvedHost {
                         HStack(spacing: 8) {
                             Image(systemName: host.symbolName)
-                                .foregroundColor(host.tint)
+                                .foregroundColor(status.isManualHost ? host.tint : .secondary)
                             Text(host.detailTitle)
-                                .foregroundColor(host.isAdvanced ? host.tint : .primary)
+                                .foregroundColor(status.isManualHost ? host.tint : .primary)
                             Spacer(minLength: 8)
                             if host.isAdvanced {
-                                Text("高级注入")
+                                Text(status.isManualHost ? "高级注入" : "自动注入")
                                     .font(.caption2)
                                     .fontWeight(.semibold)
                                     .padding(.horizontal, 6)
                                     .padding(.vertical, 2)
                                     .foregroundColor(.white)
-                                    .background(Capsule().fill(host.tint))
+                                    .background(Capsule().fill(status.isManualHost ? host.tint : Color.secondary))
                             }
                         }
                         .font(.subheadline)
@@ -655,7 +655,8 @@ struct PlugInDetailView: View {
                 if let first = hosts.first {
                     self.injectionStatus = PlugInInjectionStatus(
                         host: .framework(first),
-                        reason: "扫描 Frameworks 目录后，这个插件的加载命令出现在 \(first) 里。"
+                        reason: "扫描 Frameworks 目录后，这个插件的加载命令出现在 \(first) 里。",
+                        isManualHost: self.injectionStatus?.isManualHost == true
                     )
                 }
             }
@@ -755,6 +756,9 @@ enum PlugInInjectionHost: Equatable {
 struct PlugInInjectionStatus: Equatable {
     let host: PlugInInjectionHost
     let reason: String
+    /// 用户是否在注入时手动指定了宿主。注入器自己按主程序加密情况挑的框架不算，
+    /// 否则「没动过任何设置」的插件也会被标成高级注入。
+    var isManualHost = false
 }
 
 enum PlugInHostResolver {
@@ -777,18 +781,20 @@ enum PlugInHostResolver {
             return PlugInInjectionStatus(host: .mainExecutable, reason: "主程序自己的加载命令里就有这个插件。")
         }
 
-        // `.inject-hosts.json` 只记非默认宿主，命中即代表用户指定过框架。
+        // `.inject-hosts.json` 只记非默认宿主，命中即代表注入时指定过框架。
         switch InjectorV3.storedHostPreferences(bid: appID)[plugInName] {
         case .liteFamily:
             let name = InjectorV3.liteFamilyDisplayName(in: appURL)
             return PlugInInjectionStatus(
                 host: .framework(name),
-                reason: "这个 App 自带 \(name)，注入页默认就选它——不用你改任何选项。插件写进的是框架而不是主程序，所以归为高级注入。"
+                reason: "注入时走的是 Lite 家族（\(name)），插件写进框架而不是主程序。",
+                isManualHost: true
             )
         case .named(let name):
             return PlugInInjectionStatus(
                 host: .framework(name),
-                reason: "注入时手动选了 \(name)，插件写进的是框架而不是主程序，所以归为高级注入。"
+                reason: "注入时手动选了 \(name)，插件写进的是框架而不是主程序。",
+                isManualHost: true
             )
         case .standard, .none:
             break
@@ -798,10 +804,10 @@ enum PlugInHostResolver {
             let reason = info.isEncrypted
                 ? "主程序已加密、写不进去，注入器自动挑了一个它直接链接的框架。想指定具体框架，重新注入时手动选一次宿主即可。"
                 : "主程序里没有这个插件的加载命令，说明它被写到了 Frameworks 下的某个框架。"
-            return PlugInInjectionStatus(host: .framework(""), reason: reason)
+            return PlugInInjectionStatus(host: .framework(""), reason: reason, isManualHost: false)
         }
 
-        return PlugInInjectionStatus(host: .unknown, reason: "读不到主程序，无法判断。通常是没有该 App 的读取权限。")
+        return PlugInInjectionStatus(host: .unknown, reason: "读不到主程序，无法判断。通常是没有该 App 的读取权限。", isManualHost: false)
     }
 
     /// 详情页按需调用：逐个读 `Frameworks/` 下的二进制，找出真正带着这个插件的那个。
@@ -886,13 +892,25 @@ enum PlugInHostResolver {
 
 struct PlugInHostBadge: View {
     let host: PlugInInjectionHost
+    /// 手动指定过宿主才算「高级注入」；注入器自己挑的框架只是「自动注入」。
+    var isManual = false
     var compact = false
+
+    private var title: String {
+        guard host.isAdvanced else { return host.shortTitle }
+        return isManual ? "高级注入" : "自动注入"
+    }
+
+    private var tint: Color {
+        guard host.isAdvanced else { return host.tint }
+        return isManual ? .purple : .secondary
+    }
 
     var body: some View {
         HStack(spacing: compact ? 3 : 4) {
             Image(systemName: host.symbolName)
                 .font(.system(size: compact ? 8 : 9, weight: .semibold))
-            Text(host.shortTitle)
+            Text(title)
                 .font(.system(size: compact ? 10 : 11, weight: .semibold))
             if case .framework(let name) = host {
                 Text(name.isEmpty ? "自动挑的框架" : name)
@@ -903,9 +921,9 @@ struct PlugInHostBadge: View {
         }
         .padding(.horizontal, compact ? 5 : 7)
         .padding(.vertical, compact ? 1 : 2)
-        .foregroundColor(host.tint)
-        .background(Capsule().fill(host.tint.opacity(host.isAdvanced ? 0.16 : 0.10)))
-        .overlay(Capsule().stroke(host.tint.opacity(host.isAdvanced ? 0.45 : 0.18), lineWidth: 0.7))
+        .foregroundColor(tint)
+        .background(Capsule().fill(tint.opacity(host.isAdvanced ? 0.16 : 0.10)))
+        .overlay(Capsule().stroke(tint.opacity(host.isAdvanced ? 0.45 : 0.18), lineWidth: 0.7))
     }
 }
 

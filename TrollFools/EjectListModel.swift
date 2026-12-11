@@ -14,8 +14,8 @@ final class EjectListModel: ObservableObject {
 
     @Published var filter = FilterOptions()
     @Published var filteredPlugIns: [InjectedPlugIn] = []
-    /// file name -> host, filled in off the main thread right after `reload()`.
-    @Published private(set) var hostKinds: [String: PlugInInjectionHost] = [:]
+    /// file name -> host resolution, filled in off the main thread right after `reload()`.
+    @Published private(set) var hostStatuses: [String: PlugInInjectionStatus] = [:]
 
     @Published var isOkToEnableAll = false
     @Published var isOkToDisableAll = false
@@ -74,13 +74,13 @@ final class EjectListModel: ObservableObject {
         let names = injectedPlugIns.map { $0.url.lastPathComponent }
 
         DispatchQueue.global(qos: .utility).async {
-            var result: [String: PlugInInjectionHost] = [:]
+            var result: [String: PlugInInjectionStatus] = [:]
             for name in names {
-                result[name] = PlugInHostResolver.resolve(appURL: appURL, appID: appID, plugInName: name).host
+                result[name] = PlugInHostResolver.resolve(appURL: appURL, appID: appID, plugInName: name)
             }
             DispatchQueue.main.async {
                 guard self.resolveToken == token else { return }
-                self.hostKinds = result
+                self.hostStatuses = result
                 self.performFilter()
             }
         }
@@ -99,14 +99,15 @@ final class EjectListModel: ObservableObject {
         case .all:
             break
         case .advanced:
+            // 「高级注入」只认手动指定宿主的那批；注入器自己回落到框架的算默认。
             filteredPlugIns = filteredPlugIns.filter { plugIn in
-                guard let host = hostKinds[plugIn.url.lastPathComponent] else { return true }
-                return host.isAdvanced
+                guard let status = hostStatuses[plugIn.url.lastPathComponent] else { return true }
+                return status.isManualHost
             }
         case .standard:
             filteredPlugIns = filteredPlugIns.filter { plugIn in
-                guard let host = hostKinds[plugIn.url.lastPathComponent] else { return true }
-                return host == .mainExecutable
+                guard let status = hostStatuses[plugIn.url.lastPathComponent] else { return true }
+                return !status.isManualHost
             }
         }
 
