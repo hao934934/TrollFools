@@ -138,8 +138,8 @@ struct PlugInCell: View {
                         if let host = resolvedHost, injectionStatus?.isManualHost == true {
                             PlugInHostBadge(host: host, isManual: true, compact: true)
                                 .layoutPriority(1)
-                            Spacer(minLength: 4)
                         }
+                        Spacer(minLength: 4)
                         Text(summaryLine)
                             .font(.caption2)
                             .foregroundColor(.secondary)
