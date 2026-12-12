@@ -242,41 +242,7 @@ struct EjectListView: View {
 
             Section {
                 if shouldShowActions {
-                    HStack(spacing: 8) {
-                        capsuleAction(
-                            NSLocalizedString("Enable All", comment: ""),
-                            systemImage: "square.stack.3d.up",
-                            tint: .accentColor,
-                            busy: isEnablingAll,
-                            enabled: !shouldDisableActions && ejectList.isOkToEnableAll
-                        ) {
-                            enableAll()
-                        }
-
-                        capsuleAction(
-                            NSLocalizedString("Disable All", comment: ""),
-                            systemImage: "square.stack.3d.up.slash",
-                            tint: Color(.secondaryLabel),
-                            busy: isDisablingAll,
-                            enabled: !shouldDisableActions && ejectList.isOkToDisableAll
-                        ) {
-                            disableAll()
-                        }
-
-                        capsuleAction(
-                            NSLocalizedString("Eject All", comment: ""),
-                            systemImage: "eject",
-                            tint: Color(.systemRed),
-                            busy: isDeletingAll,
-                            enabled: !shouldDisableActions
-                        ) {
-                            if #available(iOS 15, *) {
-                                isWarningPresented = true
-                            } else {
-                                deleteAll(shouldDesist: true)
-                            }
-                        }
-                    }
+                    actionButtonsRow
                     .listRowInsets(EdgeInsets(top: 6, leading: 14, bottom: 6, trailing: 14))
                     .listRowBackground(Color.clear)
                 }
@@ -373,8 +339,8 @@ struct EjectListView: View {
         busy: Bool,
         enabled: Bool,
         action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
+    ) -> AnyView {
+        AnyView(Button(action: action) {
             HStack(spacing: 5) {
                 if busy {
                     ProgressView()
@@ -398,7 +364,46 @@ struct EjectListView: View {
             )
         }
         .buttonStyle(.plain)
-        .disabled(!enabled)
+        .disabled(!enabled))
+    }
+
+    /// 三个批量操作按钮单独成视图，留在 `List` 里会让类型检查超时。
+    private var actionButtonsRow: some View {
+        HStack(spacing: 8) {
+            capsuleAction(
+                NSLocalizedString("Enable All", comment: ""),
+                systemImage: "square.stack.3d.up",
+                tint: .accentColor,
+                busy: isEnablingAll,
+                enabled: !shouldDisableActions && ejectList.isOkToEnableAll
+            ) {
+                enableAll()
+            }
+
+            capsuleAction(
+                NSLocalizedString("Disable All", comment: ""),
+                systemImage: "square.stack.3d.up.slash",
+                tint: Color(.secondaryLabel),
+                busy: isDisablingAll,
+                enabled: !shouldDisableActions && ejectList.isOkToDisableAll
+            ) {
+                disableAll()
+            }
+
+            capsuleAction(
+                NSLocalizedString("Eject All", comment: ""),
+                systemImage: "eject",
+                tint: Color(.systemRed),
+                busy: isDeletingAll,
+                enabled: !shouldDisableActions
+            ) {
+                if #available(iOS 15, *) {
+                    isWarningPresented = true
+                } else {
+                    deleteAll(shouldDesist: true)
+                }
+            }
+        }
     }
 
     var enableAllButton: some View {
