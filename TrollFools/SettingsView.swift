@@ -62,7 +62,7 @@ struct SettingsView: View {
                         }
                     } label: {
                         settingLabel(NSLocalizedString("Plug-in Path Style", comment: ""),
-                                     systemImage: "point.3.connected.trianglepath.dotted",
+                                     systemImage: "arrow.triangle.branch",
                                      tint: Color.accentColor.opacity(0.62))
                     }
                 } header: {
@@ -78,7 +78,7 @@ struct SettingsView: View {
                 Section {
                     Toggle(isOn: $useFrameworkEnumerationFallback) {
                         settingLabel(NSLocalizedString("Enable Compatibility Fallback", comment: ""),
-                                     systemImage: "shield.lefthalf.filled",
+                                     systemImage: "checkmark.shield",
                                      tint: Color(.systemGreen))
                     }
                     Toggle(isOn: $preferMainExecutable) {
