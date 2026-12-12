@@ -189,68 +189,11 @@ struct EjectListView: View {
 
     var ejectListView: some View {
         List {
-            if isTogglingPlugIn {
-                Section {
-                    HStack(spacing: 12) {
-                        ProgressView()
-
-                        Text(NSLocalizedString("Applying changes…", comment: ""))
-                            .font(.subheadline)
-                            .foregroundColor(.secondary)
-
-                        Spacer()
-                    }
-                    .padding(.vertical, 2)
-                }
-            }
-
-            if !ejectList.injectedPlugIns.isEmpty {
-                Section {
-                    pluginStatsCard
-                        .listRowInsets(EdgeInsets(top: 4, leading: 14, bottom: 2, trailing: 14))
-                        .listRowBackground(Color.clear)
-                }
-            }
-
-            Section {
-                ForEach(ejectList.enabledPlugIns) {
-                    deletablePlugInCell($0)
-                }
-                .onDelete { offsets in
-                    deletePlugIns(offsets.map { ejectList.enabledPlugIns[$0] })
-                }
-            } header: {
-                paddedHeaderFooterText(listHeaderText)
-            } footer: {
-                listFooter
-            }
-
-            if !ejectList.disabledPlugIns.isEmpty {
-                Section {
-                    if isDisabledSectionExpanded || ejectList.filter.isSearching {
-                        ForEach(ejectList.disabledPlugIns) {
-                            deletablePlugInCell($0)
-                        }
-                        .onDelete { offsets in
-                            deletePlugIns(offsets.map { ejectList.disabledPlugIns[$0] })
-                        }
-                    }
-                } header: {
-                    disabledSectionHeader
-                }
-            }
-
-            Section {
-                if shouldShowActions {
-                    actionButtonsRow
-                    .listRowInsets(EdgeInsets(top: 6, leading: 14, bottom: 6, trailing: 14))
-                    .listRowBackground(Color.clear)
-                }
-            } footer: {
-                if shouldShowActions && ejectList.app.isFromTroll {
-                    paddedHeaderFooterText(NSLocalizedString("Some plug-ins were not injected by TrollFools, please eject them with caution.", comment: ""))
-                }
-            }
+            progressSection
+            statsSection
+            enabledSection
+            disabledSection
+            actionsSection
         }
         .listStyle(.insetGrouped)
         .background(GlassListBackdrop())
@@ -277,6 +220,82 @@ struct EjectListView: View {
         .onChange(of: ejectList.processingPlugIn) { plugIn in
             if let plugIn {
                 togglePlugIn(plugIn)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var progressSection: some View {
+        if isTogglingPlugIn {
+            Section {
+                HStack(spacing: 12) {
+                    ProgressView()
+
+                    Text(NSLocalizedString("Applying changes…", comment: ""))
+                        .font(.subheadline)
+                        .foregroundColor(.secondary)
+
+                    Spacer()
+                }
+                .padding(.vertical, 2)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var statsSection: some View {
+        if !ejectList.injectedPlugIns.isEmpty {
+            Section {
+                pluginStatsCard
+                    .listRowInsets(EdgeInsets(top: 4, leading: 14, bottom: 2, trailing: 14))
+                    .listRowBackground(Color.clear)
+            }
+        }
+    }
+
+    private var enabledSection: some View {
+        Section {
+            ForEach(ejectList.enabledPlugIns) {
+                deletablePlugInCell($0)
+            }
+            .onDelete { offsets in
+                deletePlugIns(offsets.map { ejectList.enabledPlugIns[$0] })
+            }
+        } header: {
+            paddedHeaderFooterText(listHeaderText)
+        } footer: {
+            listFooter
+        }
+    }
+
+    @ViewBuilder
+    private var disabledSection: some View {
+        if !ejectList.disabledPlugIns.isEmpty {
+            Section {
+                if isDisabledSectionExpanded || ejectList.filter.isSearching {
+                    ForEach(ejectList.disabledPlugIns) {
+                        deletablePlugInCell($0)
+                    }
+                    .onDelete { offsets in
+                        deletePlugIns(offsets.map { ejectList.disabledPlugIns[$0] })
+                    }
+                }
+            } header: {
+                disabledSectionHeader
+            }
+        }
+    }
+
+    private var actionsSection: some View {
+        Section {
+            if shouldShowActions {
+                actionButtonsRow
+                    .listRowInsets(EdgeInsets(top: 6, leading: 14, bottom: 6, trailing: 14))
+                    .listRowBackground(Color.clear)
+            }
+        } footer: {
+            if shouldShowActions && ejectList.app.isFromTroll {
+                paddedHeaderFooterText(NSLocalizedString("Some plug-ins were not injected by TrollFools, please eject them with caution.", comment: ""))
             }
         }
     }
