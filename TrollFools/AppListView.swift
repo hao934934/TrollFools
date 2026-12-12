@@ -249,14 +249,13 @@ struct AppListView: View {
             }
     }
 
-    /// First table or collection view in the hierarchy — SwiftUI's List backing store.
-    /// 去掉系统分割线，并让 UITableView 背景透明，磨砂行才能透出底下的渐变。
+    /// 只去掉系统分割线，列表底色保持不变。
     static func applyGlassListStyle(to scrollView: UIScrollView) {
         guard let tableView = scrollView as? UITableView else { return }
         tableView.separatorStyle = .none
-        tableView.backgroundColor = .clear
     }
 
+    /// First table or collection view in the hierarchy — SwiftUI's List backing store.
     static func listScrollView(in view: UIView) -> UIScrollView? {
         if let tableView = view as? UITableView {
             return tableView
@@ -285,8 +284,6 @@ struct AppListView: View {
             appList.unsupportedCount
         ))
         .listStyle(.insetGrouped)
-        .background(GlassListBackdrop())
-        .modifier(GlassScrollBackgroundModifier())
         .navigationTitle(appList.isSelectorMode ?
             NSLocalizedString("Select Application to Inject", comment: "") :
             NSLocalizedString("TrollFools", comment: "")

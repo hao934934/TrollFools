@@ -135,7 +135,6 @@ struct EjectListView: View {
             searchableListView
                 .introspect(.list, on: .iOS(.v14)) { tableView in
                     tableView.separatorStyle = .none
-                    tableView.backgroundColor = .clear
                     if tableView.refreshControl == nil {
                         tableView.refreshControl = {
                             let refreshControl = UIRefreshControl()
@@ -161,7 +160,6 @@ struct EjectListView: View {
                     DispatchQueue.main.async {
                         if let tableView = AppListView.listScrollView(in: viewController.view) as? UITableView {
                             tableView.separatorStyle = .none
-                            tableView.backgroundColor = .clear
                         }
                     }
                 }
@@ -204,8 +202,6 @@ struct EjectListView: View {
             actionsSection
         }
         .listStyle(.insetGrouped)
-        .background(GlassListBackdrop())
-        .modifier(GlassScrollBackgroundModifier())
         .navigationTitle(NSLocalizedString("Plug-Ins", comment: ""))
         .animation(.easeOut, value: combines(
             ejectList.filter,
