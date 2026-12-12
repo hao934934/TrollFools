@@ -237,22 +237,14 @@ struct AppListView: View {
                 DispatchQueue.main.async {
                     guard let scrollView = Self.listScrollView(in: viewController.view) else { return }
                     searchViewModel.attachRowlessSwipe(to: scrollView)
-                    Self.applyGlassListStyle(to: scrollView)
                 }
             }
             .onViewWillAppear { viewController in
                 DispatchQueue.main.async {
                     guard let scrollView = Self.listScrollView(in: viewController.view) else { return }
                     searchViewModel.attachRowlessSwipe(to: scrollView)
-                    Self.applyGlassListStyle(to: scrollView)
                 }
             }
-    }
-
-    /// 只去掉系统分割线，列表底色保持不变。
-    static func applyGlassListStyle(to scrollView: UIScrollView) {
-        guard let tableView = scrollView as? UITableView else { return }
-        tableView.separatorStyle = .none
     }
 
     /// First table or collection view in the hierarchy — SwiftUI's List backing store.
@@ -502,10 +494,8 @@ struct AppListView: View {
                 .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                     rowSwipeActions(app)
                 }
-                .listRowBackground(GlassRowBackground())
         } else {
             navigationRow(app)
-                .listRowBackground(GlassRowBackground())
         }
     }
 

@@ -7,7 +7,6 @@
 
 import CocoaLumberjackSwift
 import SwiftUI
-import UIKit
 
 struct AppListCell: View {
     @EnvironmentObject var appList: AppListModel
@@ -291,37 +290,5 @@ struct AppListCell: View {
 
     private func openInFilza() {
         appList.openInFilza(app.url)
-    }
-}
-
-/// 磨砂玻璃行卡片。玻璃只做一层很薄的透感，底下仍压着分组卡片的底色，
-/// 所以看起来还是白色卡片，只是没有分割线、边缘更柔和。
-struct GlassRowBackground: UIViewRepresentable {
-    var style: UIBlurEffect.Style = .systemThinMaterial
-    var baseColor: UIColor = .secondarySystemGroupedBackground
-    var baseAlpha: CGFloat = 0.88
-
-    func makeUIView(context: Context) -> UIView {
-        let container = UIView()
-        container.clipsToBounds = true
-        container.isUserInteractionEnabled = false
-        container.backgroundColor = baseColor.withAlphaComponent(baseAlpha)
-
-        let blur = UIVisualEffectView(effect: UIBlurEffect(style: style))
-        blur.translatesAutoresizingMaskIntoConstraints = false
-        blur.isUserInteractionEnabled = false
-        container.addSubview(blur)
-        NSLayoutConstraint.activate([
-            blur.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            blur.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            blur.topAnchor.constraint(equalTo: container.topAnchor),
-            blur.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-        ])
-        return container
-    }
-
-    func updateUIView(_ uiView: UIView, context: Context) {
-        uiView.backgroundColor = baseColor.withAlphaComponent(baseAlpha)
-        (uiView.subviews.first as? UIVisualEffectView)?.effect = UIBlurEffect(style: style)
     }
 }
