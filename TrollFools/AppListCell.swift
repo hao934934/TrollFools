@@ -15,6 +15,9 @@ struct AppListCell: View {
 
     @ObservedObject private var pinnedStore = PinnedAppsStore.shared
 
+    /// 已注入的插件数量，用于行尾的胶囊。只在后台算一次，避免滚动时反复读目录。
+    @State private var plugInCount: Int = 0
+
     @available(iOS 15, *)
     var highlightedName: AttributedString {
         let name = app.name
@@ -37,35 +40,21 @@ struct AppListCell: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            if #available(iOS 15, *) {
-                Image(uiImage: app.alternateIcon ?? app.icon ?? UIImage())
-                    .resizable()
-                    .frame(width: 32, height: 32)
-            } else {
-                Image(uiImage: app.alternateIcon ?? app.icon ?? UIImage())
-                    .resizable()
-                    .frame(width: 32, height: 32)
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
-            }
+            Image(uiImage: app.alternateIcon ?? app.icon ?? UIImage())
+                .resizable()
+                .frame(width: 44, height: 44)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 4) {
                     if #available(iOS 15, *) {
                         Text(highlightedName)
-                            .font(.headline)
+                            .font(.system(size: 16, weight: .semibold))
                             .lineLimit(1)
                     } else {
                         Text(app.name)
-                            .font(.headline)
+                            .font(.system(size: 16, weight: .semibold))
                             .lineLimit(1)
-                    }
-
-                    if app.isInjected || app.hasPersistedAssets {
-                        Image(systemName: app.isInjected ? "bandage" : "exclamationmark.triangle")
-                            .font(.subheadline)
-                            .foregroundColor(.orange)
-                            .accessibilityLabel(app.isInjected ? NSLocalizedString("Patched", comment: "") : NSLocalizedString("Includes Disabled PlugIns", comment: ""))
-                            .transition(.opacity)
                     }
 
                     if pinnedStore.isPinned(app.bid) {
@@ -83,41 +72,49 @@ struct AppListCell: View {
 
                 if #available(iOS 15, *) {
                     Text(highlightedId)
-                        .font(.subheadline)
+                        .font(.system(size: 12))
+                        .foregroundColor(.secondary)
                         .lineLimit(app.isAdvertisement ? 2 : 1)
                 } else {
                     Text(app.bid)
-                        .font(.subheadline)
+                        .font(.system(size: 12))
+                        .foregroundColor(.secondary)
                         .lineLimit(app.isAdvertisement ? 2 : 1)
                 }
             }
 
-            Spacer()
+            Spacer(minLength: 8)
 
-            if let version = app.version {
-                if app.isUser && app.isDetached {
-                    HStack(spacing: 4) {
-                        Image(systemName: "lock")
-                            .font(.subheadline)
-                            .foregroundColor(.red)
-                            .accessibilityLabel(NSLocalizedString("Pinned Version", comment: ""))
+            HStack(spacing: 6) {
+                if let badge = trailingBadge {
+                    trailingBadgeView(badge)
+                }
 
+                if let version = app.version {
+                    if app.isUser && app.isDetached {
+                        HStack(spacing: 3) {
+                            Image(systemName: "lock")
+                                .font(.system(size: 11))
+                                .foregroundColor(.red)
+                                .accessibilityLabel(NSLocalizedString("Pinned Version", comment: ""))
+
+                            Text(version)
+                                .font(.system(size: 12.5))
+                                .foregroundColor(.secondary)
+                                .lineLimit(1)
+                        }
+                    } else {
                         Text(version)
-                            .font(.subheadline)
+                            .font(.system(size: 12.5))
                             .foregroundColor(.secondary)
                             .lineLimit(1)
                     }
-                } else {
-                    Text(version)
-                        .font(.subheadline)
+                } else if app.isAdvertisement {
+                    Image("badge-ad")
                         .foregroundColor(.secondary)
-                        .lineLimit(1)
+                        .scaleEffect(1.2)
+                        .accessibilityLabel(NSLocalizedString("This is an advertisement.", comment: ""))
                 }
-            } else if app.isAdvertisement {
-                Image("badge-ad")
-                    .foregroundColor(.secondary)
-                    .scaleEffect(1.2)
-                    .accessibilityLabel(NSLocalizedString("This is an advertisement.", comment: ""))
             }
         }
         .contextMenu {
@@ -126,6 +123,68 @@ struct AppListCell: View {
             }
         }
         .background(cellBackground)
+        .onAppear(perform: recalculatePlugInCount)
+    }
+
+    /// 行尾状态胶囊：已注入显示数量，注入后被停用显示提示。
+    private enum TrailingBadge {
+        case injected(Int)
+        case disabled
+    }
+
+    private var trailingBadge: TrailingBadge? {
+        if app.isInjected {
+            return .injected(plugInCount)
+        }
+        if app.hasPersistedAssets {
+            return .disabled
+        }
+        return nil
+    }
+
+    @ViewBuilder
+    private func trailingBadgeView(_ badge: TrailingBadge) -> some View {
+        switch badge {
+        case let .injected(count):
+            Text(count > 0 ? String(format: "%d 个插件", count) : NSLocalizedString("Patched", comment: ""))
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundColor(.accentColor)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(Color.accentColor.opacity(0.12))
+                )
+                .accessibilityLabel(count > 0
+                    ? String(format: NSLocalizedString("%d Plug-Ins", comment: ""), count)
+                    : NSLocalizedString("Patched", comment: ""))
+        case .disabled:
+            Text(NSLocalizedString("Includes Disabled PlugIns", comment: ""))
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundColor(Color(.systemOrange))
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(Color(.systemOrange).opacity(0.14))
+                )
+                .accessibilityLabel(NSLocalizedString("Includes Disabled PlugIns", comment: ""))
+        }
+    }
+
+    private func recalculatePlugInCount() {
+        guard app.isInjected || app.hasPersistedAssets else {
+            plugInCount = 0
+            return
+        }
+        let bid = app.bid
+        DispatchQueue.global(qos: .utility).async {
+            // 持久化副本就是注入时留下的那一份，数量与插件数一致，且只是列目录。
+            let count = InjectorV3.main.persistedAssetURLs(bid: bid).count
+            DispatchQueue.main.async {
+                plugInCount = count
+            }
+        }
     }
 
     @ViewBuilder

@@ -35,50 +35,70 @@ struct SettingsView: View {
         NavigationView {
             Form {
                 Section {
-                    Toggle(NSLocalizedString("Advanced Injection", comment: ""), isOn: $useAdvancedInjection)
-                    if useAdvancedInjection {
-                        Toggle(NSLocalizedString("Smart Mode", comment: ""), isOn: $useSmartInjection)
+                    Toggle(isOn: $useAdvancedInjection) {
+                        settingLabel(NSLocalizedString("Advanced Injection", comment: ""),
+                                     systemImage: "arrow.down.app.fill",
+                                     tint: Color.accentColor)
                     }
-                } footer: {
-                    paddedHeaderFooterText(NSLocalizedString("When enabled, plug-ins default to ProtobufLite. If ProtobufLite3 is present, they default to that instead. Plug-ins that do not need it stay on the main executable. Smart Mode reuses each plug-in’s first choice next time without asking.", comment: ""))
-                }
-
-                Section {
-                    Picker(NSLocalizedString("Injection Strategy", comment: ""), selection: $injectStrategy) {
+                    if useAdvancedInjection {
+                        Toggle(isOn: $useSmartInjection) {
+                            settingLabel(NSLocalizedString("Smart Mode", comment: ""),
+                                         systemImage: "sparkles",
+                                         tint: Color.accentColor.opacity(0.86))
+                        }
+                    }
+                    Picker(selection: $injectStrategy) {
                         ForEach(InjectorV3.Strategy.allCases, id: \.self) { strategy in
                             Text(strategy.localizedDescription).tag(strategy)
                         }
+                    } label: {
+                        settingLabel(NSLocalizedString("Injection Strategy", comment: ""),
+                                     systemImage: "list.bullet.indent",
+                                     tint: Color.accentColor.opacity(0.74))
                     }
-                } footer: {
-                    paddedHeaderFooterText(NSLocalizedString("Choose how TrollFools tries possible targets. If the plug-in does not work as expected, try another option.", comment: ""))
-                }
-
-                Section {
-                    Toggle(NSLocalizedString("Enable Compatibility Fallback", comment: ""), isOn: $useFrameworkEnumerationFallback)
-                } footer: {
-                    paddedHeaderFooterText(NSLocalizedString("If needed, TrollFools will use a compatibility mode to improve success rate. Keeping this on is recommended.", comment: ""))
-                }
-
-                Section {
-                    Toggle(NSLocalizedString("Prefer Main Executable", comment: ""), isOn: $preferMainExecutable)
-                } footer: {
-                    paddedHeaderFooterText(NSLocalizedString("Try the app’s main file first. Turn this on when the plug-in does not seem active.", comment: ""))
-                }
-
-                Section {
-                    Toggle(NSLocalizedString("Use Weak Reference", comment: ""), isOn: $useWeakReference)
-                } footer: {
-                    paddedHeaderFooterText(NSLocalizedString("Controls whether the app crashes when the plug-in cannot be found. Keeping this on can reduce unexpected crashes in some scenarios, but the plug-in will not work in those cases.", comment: ""))
-                }
-
-                Section {
-                    Picker(NSLocalizedString("Plug-in Path Style", comment: ""), selection: $pathStyle) {
+                    Picker(selection: $pathStyle) {
                         ForEach(InjectorV3.PathStyle.allCases, id: \.self) { style in
                             Text(style.localizedDescription).tag(style)
                         }
+                    } label: {
+                        settingLabel(NSLocalizedString("Plug-in Path Style", comment: ""),
+                                     systemImage: "point.3.connected.trianglepath.dotted",
+                                     tint: Color.accentColor.opacity(0.62))
                     }
+                } header: {
+                    Text(NSLocalizedString("Injection", comment: ""))
                 } footer: {
-                    paddedHeaderFooterText(NSLocalizedString("How the plug-in path is written into the app. Both point at the same file, but a few apps only accept one of them. If a plug-in is injected yet never loads, try the other option.", comment: ""))
+                    VStack(alignment: .leading, spacing: 6) {
+                        paddedHeaderFooterText(NSLocalizedString("When enabled, plug-ins default to ProtobufLite. If ProtobufLite3 is present, they default to that instead. Plug-ins that do not need it stay on the main executable. Smart Mode reuses each plug-in’s first choice next time without asking.", comment: ""))
+                        paddedHeaderFooterText(NSLocalizedString("Choose how TrollFools tries possible targets. If the plug-in does not work as expected, try another option.", comment: ""))
+                        paddedHeaderFooterText(NSLocalizedString("How the plug-in path is written into the app. Both point at the same file, but a few apps only accept one of them. If a plug-in is injected yet never loads, try the other option.", comment: ""))
+                    }
+                }
+
+                Section {
+                    Toggle(isOn: $useFrameworkEnumerationFallback) {
+                        settingLabel(NSLocalizedString("Enable Compatibility Fallback", comment: ""),
+                                     systemImage: "shield.lefthalf.filled",
+                                     tint: Color(.systemGreen))
+                    }
+                    Toggle(isOn: $preferMainExecutable) {
+                        settingLabel(NSLocalizedString("Prefer Main Executable", comment: ""),
+                                     systemImage: "plus.circle.fill",
+                                     tint: Color(.systemGreen).opacity(0.86))
+                    }
+                    Toggle(isOn: $useWeakReference) {
+                        settingLabel(NSLocalizedString("Use Weak Reference", comment: ""),
+                                     systemImage: "link",
+                                     tint: Color(.systemGreen).opacity(0.72))
+                    }
+                } header: {
+                    Text(NSLocalizedString("Compatibility", comment: ""))
+                } footer: {
+                    VStack(alignment: .leading, spacing: 6) {
+                        paddedHeaderFooterText(NSLocalizedString("If needed, TrollFools will use a compatibility mode to improve success rate. Keeping this on is recommended.", comment: ""))
+                        paddedHeaderFooterText(NSLocalizedString("Try the app’s main file first. Turn this on when the plug-in does not seem active.", comment: ""))
+                        paddedHeaderFooterText(NSLocalizedString("Controls whether the app crashes when the plug-in cannot be found. Keeping this on can reduce unexpected crashes in some scenarios, but the plug-in will not work in those cases.", comment: ""))
+                    }
                 }
             }
             .navigationTitle(NSLocalizedString("Advanced Settings", comment: ""))
@@ -97,6 +117,22 @@ struct SettingsView: View {
                     }
                 }
             }
+        }
+    }
+
+    private func settingLabel(_ title: String, systemImage: String, tint: Color) -> some View {
+        HStack(spacing: 11) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(tint)
+                    .frame(width: 28, height: 28)
+
+                Image(systemName: systemImage)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundColor(.white)
+            }
+
+            Text(title)
         }
     }
 

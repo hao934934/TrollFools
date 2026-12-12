@@ -621,6 +621,10 @@ struct AppListView: View {
         searchController.searchBar.scopeButtonTitles = Scope.allCases.map { $0.localizedShortName }
         searchController.searchBar.autocapitalizationType = .none
         searchController.searchBar.autocorrectionType = .no
+        // 分段条跟随新的主色，否则它仍是系统蓝。
+        if let accent = UIColor(named: "AccentColor") {
+            searchController.searchBar.tintColor = accent
+        }
 
         // The scope bar is laid out lazily; nudge it and attach the swipe gestures afterwards.
         searchController.searchBar.layoutIfNeeded()

@@ -204,6 +204,14 @@ struct EjectListView: View {
                 }
             }
 
+            if !ejectList.injectedPlugIns.isEmpty {
+                Section {
+                    pluginStatsCard
+                        .listRowInsets(EdgeInsets(top: 4, leading: 14, bottom: 2, trailing: 14))
+                        .listRowBackground(Color.clear)
+                }
+            }
+
             Section {
                 ForEach(ejectList.enabledPlugIns) {
                     deletablePlugInCell($0)
@@ -234,17 +242,43 @@ struct EjectListView: View {
 
             Section {
                 if shouldShowActions {
-                    enableAllButton
-                        .disabled(shouldDisableActions || !ejectList.isOkToEnableAll)
-                        .foregroundColor(shouldDisableActions ? .secondary : .accentColor)
+                    HStack(spacing: 8) {
+                        capsuleAction(
+                            NSLocalizedString("Enable All", comment: ""),
+                            systemImage: "square.stack.3d.up",
+                            tint: .accentColor,
+                            busy: isEnablingAll,
+                            enabled: !shouldDisableActions && ejectList.isOkToEnableAll
+                        ) {
+                            enableAll()
+                        }
 
-                    disableAllButton
-                        .disabled(shouldDisableActions || !ejectList.isOkToDisableAll)
-                        .foregroundColor(shouldDisableActions ? .secondary : .accentColor)
+                        capsuleAction(
+                            NSLocalizedString("Disable All", comment: ""),
+                            systemImage: "square.stack.3d.up.slash",
+                            tint: Color(.secondaryLabel),
+                            busy: isDisablingAll,
+                            enabled: !shouldDisableActions && ejectList.isOkToDisableAll
+                        ) {
+                            disableAll()
+                        }
 
-                    deleteAllButton
-                        .disabled(shouldDisableActions)
-                        .foregroundColor(shouldDisableActions ? .secondary : Color(.systemRed))
+                        capsuleAction(
+                            NSLocalizedString("Eject All", comment: ""),
+                            systemImage: "eject",
+                            tint: Color(.systemRed),
+                            busy: isDeletingAll,
+                            enabled: !shouldDisableActions
+                        ) {
+                            if #available(iOS 15, *) {
+                                isWarningPresented = true
+                            } else {
+                                deleteAll(shouldDesist: true)
+                            }
+                        }
+                    }
+                    .listRowInsets(EdgeInsets(top: 6, leading: 14, bottom: 6, trailing: 14))
+                    .listRowBackground(Color.clear)
                 }
             } footer: {
                 if shouldShowActions && ejectList.app.isFromTroll {
@@ -273,6 +307,92 @@ struct EjectListView: View {
                 togglePlugIn(plugIn)
             }
         }
+    }
+
+    private var advancedPlugInCount: Int {
+        ejectList.injectedPlugIns.reduce(into: 0) { partial, plugIn in
+            if ejectList.hostStatuses[plugIn.url.lastPathComponent]?.isManualHost == true {
+                partial += 1
+            }
+        }
+    }
+
+    private var pluginStatsCard: some View {
+        HStack(spacing: 0) {
+            statItem(value: ejectList.injectedPlugIns.count,
+                     caption: NSLocalizedString("Injected", comment: ""))
+
+            statDivider
+
+            statItem(value: advancedPlugInCount,
+                     caption: NSLocalizedString("Advanced Injection", comment: ""))
+
+            statDivider
+
+            statItem(value: ejectList.enabledPlugIns.count,
+                     caption: NSLocalizedString("Enabled", comment: ""))
+        }
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(Color(.secondarySystemGroupedBackground))
+        )
+    }
+
+    private func statItem(value: Int, caption: String) -> some View {
+        VStack(spacing: 2) {
+            Text("\(value)")
+                .font(.system(size: 20, weight: .bold))
+                .lineLimit(1)
+
+            Text(caption)
+                .font(.system(size: 11))
+                .foregroundColor(.secondary)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private var statDivider: some View {
+        Rectangle()
+            .fill(Color(.separator))
+            .frame(width: 0.5, height: 26)
+    }
+
+    private func capsuleAction(
+        _ title: String,
+        systemImage: String,
+        tint: Color,
+        busy: Bool,
+        enabled: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                if busy {
+                    ProgressView()
+                        .progressViewStyle(CircularProgressViewStyle(tint: tint))
+                } else {
+                    Image(systemName: systemImage)
+                        .font(.system(size: 12, weight: .semibold))
+                }
+
+                Text(title)
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            .foregroundColor(enabled ? tint : tint.opacity(0.35))
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 11)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(tint.opacity(enabled ? 0.11 : 0.05))
+            )
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
     }
 
     var enableAllButton: some View {
