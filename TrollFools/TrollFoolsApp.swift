@@ -13,6 +13,9 @@ struct TrollFoolsApp: SwiftUI.App {
     @AppStorage("isDisclaimerHiddenV2")
     var isDisclaimerHidden: Bool = false
 
+    @AppStorage(AppTheme.storageKey)
+    var themeRaw: String = AppTheme.indigo.rawValue
+
     init() {
         try? FileManager.default.removeItem(at: InjectorV3.temporaryRoot)
     }
@@ -30,6 +33,7 @@ struct TrollFoolsApp: SwiftUI.App {
                 }
             }
             .animation(.easeInOut, value: isDisclaimerHidden)
+            .accentColor((AppTheme(rawValue: themeRaw) ?? .indigo).color)
         }
     }
 }

@@ -39,6 +39,11 @@ struct AppListView: View {
     @AppStorage("AutoReinjectPersistedPlugIns")
     var autoReinject: Bool = true
 
+    @AppStorage(AppTheme.storageKey)
+    var themeRaw: String = AppTheme.indigo.rawValue
+
+    @State var isAppearancePresented = false
+
     /// Section keys for the alphabetical scroller, excluding the pinned group.
     var sectionIndexKeys: [String] {
         appList.activeScopeApps.keys.filter { $0 != AppListModel.pinnedSectionKey }
@@ -133,6 +138,12 @@ struct AppListView: View {
                         }
                     }
                 }
+            }
+            .sheet(isPresented: $isAppearancePresented) {
+                AppearanceSettingsView()
+            }
+            .onChange(of: themeRaw) { _ in
+                refreshSearchBarTint()
             }
     }
 
@@ -315,6 +326,14 @@ struct AppListView: View {
                         .font(.caption)
                         .foregroundColor(requestsAdvancedInjection ? Color.purple : Color.accentColor)
                     }
+                } else {
+                    Button {
+                        isAppearancePresented = true
+                    } label: {
+                        Image(systemName: "paintbrush.fill")
+                            .font(.body)
+                    }
+                    .accessibilityLabel(NSLocalizedString("Appearance", comment: ""))
                 }
             }
         }
@@ -625,16 +644,34 @@ struct AppListView: View {
         searchController.searchBar.scopeButtonTitles = Scope.allCases.map { $0.localizedShortName }
         searchController.searchBar.autocapitalizationType = .none
         searchController.searchBar.autocorrectionType = .no
-        // 分段条跟随新的主色，否则它仍是系统蓝。
-        if let accent = UIColor(named: "AccentColor") {
-            searchController.searchBar.tintColor = accent
-        }
-
         // The scope bar is laid out lazily; nudge it and attach the swipe gestures afterwards.
         searchController.searchBar.layoutIfNeeded()
+        Self.applyThemeTint(to: searchController.searchBar)
         searchViewModel.attachScopeSwipeGestures(to: searchController.searchBar)
 
         reloadSearchBarPlaceholder(searchController.searchBar, scope: appList.activeScope)
+    }
+
+    /// 主题色变了，UISearchBar 是 UIKit 控件，不会自动跟随环境里的 accent。
+    private func refreshSearchBarTint() {
+        guard let searchBar = searchViewModel.searchController?.searchBar else { return }
+        Self.applyThemeTint(to: searchBar)
+    }
+
+    /// 分段条是 searchBar 内部的 UISegmentedControl，必须单独染一遍。
+    private static func applyThemeTint(to searchBar: UISearchBar) {
+        let color = AppTheme.current.uiColor
+        searchBar.tintColor = color
+        recolorSegmentedControls(in: searchBar, color: color)
+    }
+
+    private static func recolorSegmentedControls(in view: UIView, color: UIColor) {
+        for subview in view.subviews {
+            if let segmented = subview as? UISegmentedControl {
+                segmented.tintColor = color
+            }
+            recolorSegmentedControls(in: subview, color: color)
+        }
     }
 
     private func reloadSearchBarPlaceholder(_ searchBar: UISearchBar, scope: Scope) {

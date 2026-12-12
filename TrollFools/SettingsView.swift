@@ -31,6 +31,8 @@ struct SettingsView: View {
 
     @StateObject var viewControllerHost = ViewControllerHost()
 
+    @AppStorage(AppTheme.storageKey) private var themeRaw: String = AppTheme.indigo.rawValue
+
     var body: some View {
         NavigationView {
             Form {
@@ -118,6 +120,7 @@ struct SettingsView: View {
                 }
             }
         }
+        .accentColor((AppTheme(rawValue: themeRaw) ?? .indigo).color)
     }
 
     private func settingLabel(_ title: String, systemImage: String, tint: Color) -> some View {
@@ -145,6 +148,143 @@ struct SettingsView: View {
             Text(content)
                 .font(.footnote)
                 .padding(.horizontal, 16)
+        }
+    }
+}
+
+// MARK: - 主题色
+
+/// 全局主题色。系统控件（开关、分段条、按钮、导航链接箭头）都跟着它走。
+enum AppTheme: String, CaseIterable, Identifiable {
+    case indigo
+    case blue
+    case green
+    case orange
+    case rose
+
+    static let storageKey = "AppTheme"
+
+    var id: String { rawValue }
+
+    var localizedName: String {
+        switch self {
+        case .indigo: return NSLocalizedString("Indigo", comment: "")
+        case .blue: return NSLocalizedString("Blue", comment: "")
+        case .green: return NSLocalizedString("Green", comment: "")
+        case .orange: return NSLocalizedString("Orange", comment: "")
+        case .rose: return NSLocalizedString("Rose", comment: "")
+        }
+    }
+
+    var uiColor: UIColor {
+        switch self {
+        case .indigo:
+            return UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: 0x7C78F0) : UIColor(hex: 0x5450D6) }
+        case .blue:
+            return UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: 0x4E9BFF) : UIColor(hex: 0x0A74D6) }
+        case .green:
+            return UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: 0x4FC08D) : UIColor(hex: 0x1C8659) }
+        case .orange:
+            return UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: 0xF0A05A) : UIColor(hex: 0xC4681C) }
+        case .rose:
+            return UIColor { $0.userInterfaceStyle == .dark ? UIColor(hex: 0xF07BA6) : UIColor(hex: 0xC93B72) }
+        }
+    }
+
+    var color: Color {
+        let base = uiColor
+        if #available(iOS 15.0, *) {
+            return Color(uiColor: base)
+        }
+        return Color(base)
+    }
+
+    static var current: AppTheme {
+        AppTheme(rawValue: UserDefaults.standard.string(forKey: storageKey) ?? "") ?? .indigo
+    }
+}
+
+extension UIColor {
+    convenience init(hex: UInt32, alpha: CGFloat = 1) {
+        self.init(
+            red: CGFloat((hex & 0xFF0000) >> 16) / 255,
+            green: CGFloat((hex & 0x00FF00) >> 8) / 255,
+            blue: CGFloat(hex & 0x0000FF) / 255,
+            alpha: alpha
+        )
+    }
+}
+
+/// 外观设置：目前只有主题色。
+struct AppearanceSettingsView: View {
+    @Environment(\.presentationMode) private var presentationMode
+    @AppStorage(AppTheme.storageKey) private var themeRaw: String = AppTheme.indigo.rawValue
+
+    private var selection: AppTheme { AppTheme(rawValue: themeRaw) ?? .indigo }
+
+    var body: some View {
+        NavigationView {
+            Form {
+                Section {
+                    HStack(spacing: 0) {
+                        ForEach(AppTheme.allCases) { theme in
+                            Button {
+                                themeRaw = theme.rawValue
+                            } label: {
+                                ZStack {
+                                    Circle()
+                                        .stroke(theme == selection ? theme.color : Color.clear, lineWidth: 2.5)
+                                        .frame(width: 44, height: 44)
+
+                                    Circle()
+                                        .fill(theme.color)
+                                        .frame(width: 34, height: 34)
+
+                                    if theme == selection {
+                                        Image(systemName: "checkmark")
+                                            .font(.system(size: 13, weight: .bold))
+                                            .foregroundColor(.white)
+                                    }
+                                }
+                                .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(theme.localizedName)
+                            .accessibilityAddTraits(theme == selection ? [.isSelected] : [])
+                        }
+                    }
+                    .padding(.vertical, 2)
+                } header: {
+                    Text(NSLocalizedString("Theme Color", comment: ""))
+                } footer: {
+                    paddedFooter
+                }
+            }
+            .navigationTitle(NSLocalizedString("Appearance", comment: ""))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button {
+                        presentationMode.wrappedValue.dismiss()
+                    } label: {
+                        Text(NSLocalizedString("Done", comment: ""))
+                    }
+                }
+            }
+            .accentColor(selection.color)
+        }
+    }
+
+    private var paddedFooter: some View {
+        Group {
+            if #available(iOS 15, *) {
+                Text(NSLocalizedString("Applies to buttons, toggles, the scope bar and highlights across the app.", comment: ""))
+                    .font(.footnote)
+            } else {
+                Text(NSLocalizedString("Applies to buttons, toggles, the scope bar and highlights across the app.", comment: ""))
+                    .font(.footnote)
+                    .padding(.horizontal, 16)
+            }
         }
     }
 }
