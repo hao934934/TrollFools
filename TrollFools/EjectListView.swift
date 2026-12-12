@@ -134,6 +134,7 @@ struct EjectListView: View {
         } else {
             searchableListView
                 .introspect(.list, on: .iOS(.v14)) { tableView in
+                    tableView.separatorStyle = .none
                     if tableView.refreshControl == nil {
                         tableView.refreshControl = {
                             let refreshControl = UIRefreshControl()
@@ -530,6 +531,12 @@ struct EjectListView: View {
         if #available(iOS 16, *) {
             PlugInCell(plugin, quickLookExport: $quickLookExport)
                 .environmentObject(ejectList)
+                .listRowSeparator(.hidden)
+        } else if #available(iOS 15, *) {
+            PlugInCell(plugin, quickLookExport: $quickLookExport)
+                .environmentObject(ejectList)
+                .padding(.vertical, 4)
+                .listRowSeparator(.hidden)
         } else {
             PlugInCell(plugin, quickLookExport: $quickLookExport)
                 .environmentObject(ejectList)

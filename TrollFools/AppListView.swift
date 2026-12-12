@@ -237,14 +237,21 @@ struct AppListView: View {
                 DispatchQueue.main.async {
                     guard let scrollView = Self.listScrollView(in: viewController.view) else { return }
                     searchViewModel.attachRowlessSwipe(to: scrollView)
+                    Self.hideListSeparators(in: scrollView)
                 }
             }
             .onViewWillAppear { viewController in
                 DispatchQueue.main.async {
                     guard let scrollView = Self.listScrollView(in: viewController.view) else { return }
                     searchViewModel.attachRowlessSwipe(to: scrollView)
+                    Self.hideListSeparators(in: scrollView)
                 }
             }
+    }
+
+    /// iOS 14 没有 `listRowSeparator`，只能在底层 UITableView 上关掉分割线。
+    static func hideListSeparators(in scrollView: UIScrollView) {
+        (scrollView as? UITableView)?.separatorStyle = .none
     }
 
     /// First table or collection view in the hierarchy — SwiftUI's List backing store.
@@ -494,6 +501,7 @@ struct AppListView: View {
                 .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                     rowSwipeActions(app)
                 }
+                .listRowSeparator(.hidden)
         } else {
             navigationRow(app)
         }
