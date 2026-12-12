@@ -7,6 +7,7 @@
 
 import CocoaLumberjackSwift
 import SwiftUI
+import UIKit
 
 struct AppListCell: View {
     @EnvironmentObject var appList: AppListModel
@@ -290,5 +291,53 @@ struct AppListCell: View {
 
     private func openInFilza() {
         appList.openInFilza(app.url)
+    }
+}
+
+/// 磨砂玻璃行背景。List 的分割线和底色都在 UIKit 层，配合 `separatorStyle = .none`
+/// 与透明 tableView 背景，卡片就会透出底下的渐变。
+struct GlassRowBackground: UIViewRepresentable {
+    var style: UIBlurEffect.Style = .systemThinMaterial
+
+    func makeUIView(context: Context) -> UIVisualEffectView {
+        let view = UIVisualEffectView(effect: UIBlurEffect(style: style))
+        view.clipsToBounds = true
+        view.isUserInteractionEnabled = false
+        return view
+    }
+
+    func updateUIView(_ uiView: UIVisualEffectView, context: Context) {
+        uiView.effect = UIBlurEffect(style: style)
+    }
+}
+
+/// 列表底下的淡色渐变，让玻璃有东西可以「磨」。
+struct GlassListBackdrop: View {
+    var body: some View {
+        ZStack {
+            Color(.systemGroupedBackground)
+            LinearGradient(
+                colors: [
+                    Color.accentColor.opacity(0.12),
+                    Color.accentColor.opacity(0.03),
+                    Color.clear,
+                ],
+                startPoint: .topLeading,
+                endPoint: .bottom
+            )
+        }
+        .ignoresSafeArea()
+    }
+}
+
+/// iOS 16 起 List 自己画底色，需要显式关掉才能露出渐变。
+struct GlassScrollBackgroundModifier: ViewModifier {
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 16, *) {
+            content.scrollContentBackground(.hidden)
+        } else {
+            content
+        }
     }
 }

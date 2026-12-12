@@ -287,6 +287,12 @@ struct EjectListView: View {
             }
         }
         .listStyle(.insetGrouped)
+        .background(GlassListBackdrop())
+        .modifier(GlassScrollBackgroundModifier())
+        .introspect(.list, on: .iOS(.v14, .v15, .v16, .v17, .v18)) { tableView in
+            tableView.separatorStyle = .none
+            tableView.backgroundColor = .clear
+        }
         .navigationTitle(NSLocalizedString("Plug-Ins", comment: ""))
         .animation(.easeOut, value: combines(
             ejectList.filter,
@@ -530,10 +536,12 @@ struct EjectListView: View {
         if #available(iOS 16, *) {
             PlugInCell(plugin, quickLookExport: $quickLookExport)
                 .environmentObject(ejectList)
+                .listRowBackground(GlassRowBackground())
         } else {
             PlugInCell(plugin, quickLookExport: $quickLookExport)
                 .environmentObject(ejectList)
                 .padding(.vertical, 4)
+                .listRowBackground(GlassRowBackground())
         }
     }
 
