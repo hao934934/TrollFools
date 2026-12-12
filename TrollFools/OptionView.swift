@@ -73,7 +73,7 @@ struct OptionView: View {
 
     var content: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 12) {
                 appSummaryCard
 
                 HStack(spacing: 12) {
@@ -163,7 +163,7 @@ struct OptionView: View {
 
                 Spacer(minLength: 8)
             }
-            .padding(16)
+            .padding(14)
         }
         .background(Color(.systemGroupedBackground).edgesIgnoringSafeArea(.all))
         .navigationTitle(app.name)
@@ -242,12 +242,12 @@ struct OptionView: View {
         HStack(spacing: 14) {
             Image(uiImage: app.alternateIcon ?? app.icon ?? UIImage())
                 .resizable()
-                .frame(width: 58, height: 58)
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .frame(width: 52, height: 52)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(app.name)
-                    .font(.system(size: 19, weight: .semibold))
+                    .font(.system(size: 18, weight: .semibold))
                     .lineLimit(1)
 
                 Text(app.bid)
@@ -368,7 +368,7 @@ private struct OptionActionCard: View {
                 .lineLimit(1)
         }
         .frame(maxWidth: .infinity)
-        .padding(.vertical, 18)
+        .padding(.vertical, 16)
         .background(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .fill(isPrimary ? Color.accentColor : Color(.secondarySystemGroupedBackground))

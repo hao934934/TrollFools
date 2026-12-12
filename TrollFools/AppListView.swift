@@ -508,13 +508,9 @@ struct AppListView: View {
                 OptionView(app)
             }
         } label: {
-            if #available(iOS 16, *) {
-                AppListCell(app: app)
-            } else {
-                AppListCell(app: app)
-                    .padding(.vertical, 4)
-            }
+            AppListCell(app: app)
         }
+        .listRowInsets(EdgeInsets(top: 7, leading: 16, bottom: 7, trailing: 16))
     }
 
     /// Trailing swipe actions: pin sits closest to the edge, the preset-host shortcut behind it.
