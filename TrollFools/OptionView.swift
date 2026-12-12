@@ -242,12 +242,12 @@ struct OptionView: View {
         HStack(spacing: 14) {
             Image(uiImage: app.alternateIcon ?? app.icon ?? UIImage())
                 .resizable()
-                .frame(width: 52, height: 52)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .frame(width: 46, height: 46)
+                .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(app.name)
-                    .font(.system(size: 18, weight: .semibold))
+                    .font(.system(size: 17, weight: .semibold))
                     .lineLimit(1)
 
                 Text(app.bid)

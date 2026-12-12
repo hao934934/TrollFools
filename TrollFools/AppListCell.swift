@@ -39,21 +39,21 @@ struct AppListCell: View {
     }
 
     var body: some View {
-        HStack(spacing: 11) {
+        HStack(spacing: 10) {
             Image(uiImage: app.alternateIcon ?? app.icon ?? UIImage())
                 .resizable()
-                .frame(width: 36, height: 36)
-                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .frame(width: 30, height: 30)
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 4) {
                     if #available(iOS 15, *) {
                         Text(highlightedName)
-                            .font(.system(size: 15, weight: .semibold))
+                            .font(.system(size: 14.5, weight: .semibold))
                             .lineLimit(1)
                     } else {
                         Text(app.name)
-                            .font(.system(size: 15, weight: .semibold))
+                            .font(.system(size: 14.5, weight: .semibold))
                             .lineLimit(1)
                     }
 
@@ -72,12 +72,12 @@ struct AppListCell: View {
 
                 if #available(iOS 15, *) {
                     Text(highlightedId)
-                        .font(.system(size: 11.5))
+                        .font(.system(size: 11))
                         .foregroundColor(.secondary)
                         .lineLimit(app.isAdvertisement ? 2 : 1)
                 } else {
                     Text(app.bid)
-                        .font(.system(size: 11.5))
+                        .font(.system(size: 11))
                         .foregroundColor(.secondary)
                         .lineLimit(app.isAdvertisement ? 2 : 1)
                 }
@@ -99,13 +99,13 @@ struct AppListCell: View {
                                 .accessibilityLabel(NSLocalizedString("Pinned Version", comment: ""))
 
                             Text(version)
-                                .font(.system(size: 12))
+                                .font(.system(size: 11.5))
                                 .foregroundColor(.secondary)
                                 .lineLimit(1)
                         }
                     } else {
                         Text(version)
-                            .font(.system(size: 12))
+                            .font(.system(size: 11.5))
                             .foregroundColor(.secondary)
                             .lineLimit(1)
                     }
@@ -147,10 +147,10 @@ struct AppListCell: View {
         switch badge {
         case let .injected(count):
             Text(count > 0 ? String(format: "%d 个插件", count) : NSLocalizedString("Patched", comment: ""))
-                .font(.system(size: 10, weight: .semibold))
+                .font(.system(size: 9.5, weight: .semibold))
                 .foregroundColor(.accentColor)
-                .padding(.horizontal, 7)
-                .padding(.vertical, 2.5)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
                 .background(
                     Capsule(style: .continuous)
                         .fill(Color.accentColor.opacity(0.12))
@@ -160,10 +160,10 @@ struct AppListCell: View {
                     : NSLocalizedString("Patched", comment: ""))
         case .disabled:
             Text(NSLocalizedString("Includes Disabled PlugIns", comment: ""))
-                .font(.system(size: 10, weight: .semibold))
+                .font(.system(size: 9.5, weight: .semibold))
                 .foregroundColor(Color(.systemOrange))
-                .padding(.horizontal, 7)
-                .padding(.vertical, 2.5)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
                 .background(
                     Capsule(style: .continuous)
                         .fill(Color(.systemOrange).opacity(0.14))

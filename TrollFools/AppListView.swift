@@ -510,7 +510,7 @@ struct AppListView: View {
         } label: {
             AppListCell(app: app)
         }
-        .listRowInsets(EdgeInsets(top: 7, leading: 16, bottom: 7, trailing: 16))
+        .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
     }
 
     /// Trailing swipe actions: pin sits closest to the edge, the preset-host shortcut behind it.
